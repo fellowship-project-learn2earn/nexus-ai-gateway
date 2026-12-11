@@ -123,7 +123,7 @@ const PROVIDERS = [
   openAiStyle('sambanova-llama3.1-8b', 'sambanova', 'SAMBANOVA_API_KEY', 'SAMBANOVA',
     'https://api.sambanova.ai/v1/chat/completions', 'Meta-Llama-3.1-8B-Instruct'),
   {
-    id: 'hf-mistral-7b', provider: 'huggingface',
+    id: 'hf-qwen2.5-7b', provider: 'huggingface',
     call: async (ctx, msg) => {
       const key = $env.HF_API_KEY;
       if (!key) throw new Error('not configured');
@@ -145,6 +145,11 @@ const PROVIDERS = [
     },
   },
 ];
+
+// Old provider ids that still route to their replacement, so existing callers keep working.
+// hf-mistral-7b: the HuggingFace route has served Qwen2.5-7B-Instruct since 1.1.0. Deprecated.
+const MODEL_ALIASES = new Map([['hf-mistral-7b', 'hf-qwen2.5-7b']]);
+const findProvider = (id) => PROVIDERS.find((p) => p.id === (MODEL_ALIASES.get(id) || id));
 
 function classify(msg) {
   const flags = ['ssn', 'bvn', 'nin', 'password', 'passport', 'salary', 'medical', 'diagnosis', 'bank account', 'credit card'];
@@ -188,14 +193,14 @@ const classification = classify(message);
 let outcome;
 
 if (mode === 'manual') {
-  const selected = PROVIDERS.find((p) => p.id === requestedModel);
+  const selected = findProvider(requestedModel);
   if (!selected) {
     return [{ json: { error: 'unknown_model', message: `model '${requestedModel}' not found; valid ids: ${PROVIDERS.map((p) => p.id).join(', ')}`, statusCode: 400 } }];
   }
   outcome = await cascade(this, message, [selected]);
 } else if (mode === 'fanout') {
   const chain = Array.isArray(requestedModels) && requestedModels.length
-    ? requestedModels.map((id) => PROVIDERS.find((p) => p.id === id)).filter(Boolean)
+    ? requestedModels.map(findProvider).filter(Boolean)
     : PROVIDERS;
   if (!chain.length) {
     return [{ json: { error: 'unknown_model', message: 'none of the requested models were found', statusCode: 400 } }];
@@ -204,7 +209,7 @@ if (mode === 'manual') {
   outcome = { winner: attempts.find((a) => a.ok) || null, attempts };
   outcome.includeText = true;
 } else if (mode === 'fallback' && Array.isArray(requestedModels) && requestedModels.length) {
-  const chain = requestedModels.map((id) => PROVIDERS.find((p) => p.id === id)).filter(Boolean);
+  const chain = requestedModels.map(findProvider).filter(Boolean);
   if (!chain.length) {
     return [{ json: { error: 'unknown_model', message: 'none of the requested models were found', statusCode: 400 } }];
   }

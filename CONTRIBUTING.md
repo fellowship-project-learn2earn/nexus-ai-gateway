@@ -3,7 +3,7 @@
 Issues and pull requests are welcome.
 
 ```bash
-git clone https://github.com/baalebos-cloud/nexus-ai-gateway.git
+git clone https://github.com/fellowship-project-learn2earn/nexus-ai-gateway.git
 cd nexus-ai-gateway
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"

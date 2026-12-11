@@ -20,7 +20,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// Works out the caller's IP for signup rate limiting.\n// Order: Cloudflare's header (if the domain is proxied) -> x-real-ip ->\n// last x-forwarded-for entry (the one appended by the trusted proxy) ->\n// a random value, so an unknown IP never lumps every caller into one bucket.\nconst h = $input.first().json.headers || {};\nconst first = (v) => (v || '').toString().split(',')[0].trim();\nconst last = (v) => (v || '').toString().split(',').pop().trim();\nconst ip = first(h['cf-connecting-ip']) || first(h['x-real-ip']) || last(h['x-forwarded-for'])\n  || ('unknown-' + Math.random().toString(36).slice(2));\nreturn [{ json: { ip } }];"
+        "jsCode": "// Works out the caller's IP for signup rate limiting.\n// Order: Cloudflare's header (if the domain is proxied) -> x-real-ip ->\n// last x-forwarded-for entry (the one appended by the trusted proxy) ->\n// one shared 'unknown' bucket. Behind the Cloudflare Tunnel every real request\n// carries cf-connecting-ip, so only traffic that reached the origin some other\n// way lands in the shared bucket, and it is throttled as a group. A per-request\n// random value here would hand every such caller a fresh bucket and bypass the\n// SIGNUPS_PER_IP_PER_DAY limit entirely.\nconst h = $input.first().json.headers || {};\nconst first = (v) => (v || '').toString().split(',')[0].trim();\nconst last = (v) => (v || '').toString().split(',').pop().trim();\nconst ip = first(h['cf-connecting-ip']) || first(h['x-real-ip']) || last(h['x-forwarded-for']) || 'unknown';\nreturn [{ json: { ip } }];"
       },
       "id": "850ac725-85a3-559c-9d58-f73c5795ccfa",
       "name": "Client IP",

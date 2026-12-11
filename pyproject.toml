@@ -33,11 +33,11 @@ dev = ["pytest>=8", "ruff", "build", "twine", "vermin"]
 ai = "baalebos_ai.cli:main"
 
 [project.urls]
-Homepage = "https://github.com/baalebos-cloud/nexus-ai-gateway"
-Source = "https://github.com/baalebos-cloud/nexus-ai-gateway"
-"Bug Tracker" = "https://github.com/baalebos-cloud/nexus-ai-gateway/issues"
-Documentation = "https://github.com/baalebos-cloud/nexus-ai-gateway#readme"
-Changelog = "https://github.com/baalebos-cloud/nexus-ai-gateway/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/fellowship-project-learn2earn/nexus-ai-gateway"
+Source = "https://github.com/fellowship-project-learn2earn/nexus-ai-gateway"
+"Bug Tracker" = "https://github.com/fellowship-project-learn2earn/nexus-ai-gateway/issues"
+Documentation = "https://github.com/fellowship-project-learn2earn/nexus-ai-gateway#readme"
+Changelog = "https://github.com/fellowship-project-learn2earn/nexus-ai-gateway/blob/main/CHANGELOG.md"
 
 [tool.setuptools.dynamic]
 version = { attr = "baalebos_ai.__version__" }
@@ -51,8 +51,8 @@ testpaths = ["tests"]
 [tool.ruff]
 line-length = 120
 target-version = "py39"
-# Other teams' / legacy code that lives in this repo: not linted here, not edited by this change.
-extend-exclude = ["clients", "baalebos-ai-package", "build"]
+# The TypeScript client is not Python; keep ruff away from it and from build output.
+extend-exclude = ["clients/typescript", "build"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B"]

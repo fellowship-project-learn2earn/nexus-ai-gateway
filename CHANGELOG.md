@@ -1,5 +1,30 @@
 # Changelog
 
+## [1.1.1] - Unreleased
+
+### Changed
+- `BaalebosAI` reuses one pooled `requests.Session` and `AsyncBaalebosAI` reuses one `httpx.AsyncClient`
+  (one per event loop), instead of opening a new TCP + TLS connection for every request. Both clients gain
+  `close()` / `aclose()` and context-manager support; a closed client reopens its pool if used again.
+- Gateway provider id `hf-mistral-7b` is now `hf-qwen2.5-7b`, matching the model it has served since 1.1.0.
+  The old id is still accepted as a deprecated alias in `model` and `models`.
+- Postgres: a partial covering index (`idx_api_keys_public_usage`) serves the global daily-cap aggregate, which
+  runs on every non-master request. Re-run `sql/schema.sql` to apply it (idempotent).
+- `docker-compose.yml` now passes `SAMBANOVA_API_KEY`, `IP_HASH_SALT`, `PUBLIC_DAILY_CAP`,
+  `SIGNUPS_PER_IP_PER_DAY` and `NODE_FUNCTION_ALLOW_BUILTIN=crypto` to n8n.
+- Project URLs point at `fellowship-project-learn2earn/nexus-ai-gateway`.
+
+### Security
+- Signup rate limiting could be bypassed: a request without `cf-connecting-ip`, `x-real-ip` or
+  `x-forwarded-for` was given a random IP bucket on every call. Such requests now share one bucket.
+- The master-key check now uses a constant-time comparison (`crypto.timingSafeEqual` over SHA-256 digests) in a
+  Code node, instead of n8n's If-node string equality. Requires `NODE_FUNCTION_ALLOW_BUILTIN=crypto`.
+
+### Removed
+- Stale duplicate packages `baalebos-ai-package/` and `clients/python/`, and the superseded
+  `n8n/multi-llm-gateway-free.json` workflow. `baalebos_ai/` is the only Python package. The removed files remain in
+  git history (last present in commit `fe911a6`).
+
 ## [1.1.0] - Unreleased
 
 ### Added

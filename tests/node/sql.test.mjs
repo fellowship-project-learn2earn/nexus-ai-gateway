@@ -22,6 +22,9 @@ await db.exec(schema); // idempotent: second run must not fail
 const cols = (await db.query(`SELECT column_name FROM information_schema.columns WHERE table_name='api_keys'`)).rows.map(r => r.column_name);
 ok(['is_team','signup_ip_hash','label'].every(c => cols.includes(c)), 'schema upgrades an existing table and is idempotent');
 ok((await db.query(`SELECT COUNT(*)::int n FROM api_keys WHERE api_key='legacy-key-from-before'`)).rows[0].n === 1, 'existing rows survive the upgrade');
+const idx = (await db.query(`SELECT indexdef FROM pg_indexes WHERE tablename='api_keys' AND indexname='idx_api_keys_public_usage'`)).rows[0];
+ok(idx && /\(last_request_date\) INCLUDE \(daily_request_count\) WHERE \(is_team = false\)/.test(idx.indexdef),
+   'partial covering index for the global-cap aggregate exists');
 
 // ---- create_key ----
 const mint = async (ip, max='3') => (await db.query(createSql, [ip, max, 'salt'])).rows[0].api_key;

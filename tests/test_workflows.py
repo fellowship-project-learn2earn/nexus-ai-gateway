@@ -62,6 +62,7 @@ def test_code_nodes_match_their_source_files():
     gw = {n["name"]: n for n in BUILT["gateway.workflow.json"]["nodes"]}
     assert gw["Gateway Engine"]["parameters"]["jsCode"] == (N8N / "gateway_engine.js").read_text().strip()
     assert gw["Build Error"]["parameters"]["jsCode"] == (N8N / "build_error.js").read_text().strip()
+    assert gw["Master Key Check"]["parameters"]["jsCode"] == (N8N / "master_key.js").read_text().strip()
 
 
 def test_parameter_counts_line_up():
@@ -75,11 +76,19 @@ def test_parameter_counts_line_up():
     assert highest(su["Create Key"]["parameters"]["query"]) == 3
 
 
-def test_master_key_check_refuses_an_empty_header():
-    """If GATEWAY_API_KEY were ever unset, an empty header must not match it."""
-    ifn = next(n for n in BUILT["gateway.workflow.json"]["nodes"] if n["name"] == "Is Master Key?")
-    ops = [c["operator"]["operation"] for c in ifn["parameters"]["conditions"]["conditions"]]
-    assert "notEmpty" in ops and ifn["parameters"]["conditions"]["combinator"] == "and"
+def test_master_key_check_is_constant_time_and_refuses_empty_keys():
+    """The master key is compared in a code node with timingSafeEqual (n8n's If "equals" is not
+    timing-safe), an empty header or unset GATEWAY_API_KEY never matches, and the If node only
+    reads the boolean the code node produced. Behaviour is tested in tests/node/master_key.test.mjs."""
+    nodes = {n["name"]: n for n in BUILT["gateway.workflow.json"]["nodes"]}
+    conns = BUILT["gateway.workflow.json"]["connections"]
+    js = nodes["Master Key Check"]["parameters"]["jsCode"]
+    assert "timingSafeEqual" in js and "presented.length > 0 && master.length > 0" in js
+    assert conns["Webhook"]["main"][0][0]["node"] == "Master Key Check"
+    assert conns["Master Key Check"]["main"][0][0]["node"] == "Is Master Key?"
+    conds = nodes["Is Master Key?"]["parameters"]["conditions"]["conditions"]
+    assert [(c["leftValue"], c["operator"]["operation"]) for c in conds] == [("={{ $json.isMaster }}", "true")]
+    assert "GATEWAY_API_KEY" not in str(nodes["Is Master Key?"])
 
 
 def test_expressions_carry_the_leading_equals():

@@ -20,7 +20,10 @@ Headers: `Content-Type: application/json`, `x-api-key: <key>`
 | `debug` | no | admin key only: include raw provider errors in `routingSummary` |
 
 Provider ids, in default order: `groq-llama-3.3-70b`, `cerebras-llama3.1-8b`, `openrouter-llama3.3-70b-free`,
-`gemini-flash`, `mistral-small`, `cohere-command`, `github-gpt-4o-mini`, `sambanova-llama3.1-8b`, `hf-mistral-7b`.
+`gemini-flash`, `mistral-small`, `cohere-command`, `github-gpt-4o-mini`, `sambanova-llama3.1-8b`, `hf-qwen2.5-7b`.
+
+`hf-mistral-7b` is a deprecated alias of `hf-qwen2.5-7b` (the HuggingFace route has served Qwen2.5-7B-Instruct
+since 1.1.0). It is still accepted in `model` and `models`, and will be removed in a future release.
 
 ### Success (200)
 

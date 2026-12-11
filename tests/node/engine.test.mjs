@@ -135,5 +135,25 @@ ok(calls.every(c => c.body.temperature === undefined && c.body.generationConfig 
 calls = await temps({});
 ok(calls.every(c => !('temperature' in c.body) && !('generationConfig' in c.body)), 'no temperature requested -> none sent');
 
+// 12. renamed Hugging Face id + deprecated alias
+for (const id of ['hf-qwen2.5-7b', 'hf-mistral-7b']) {
+  h = harness({ body: { message: 'hi', mode: 'manual', model: id } });
+  r = await h.run();
+  ok(r.statusCode === 200 && r.usedModel === 'hf-qwen2.5-7b' && h.calls.length === 1 && h.calls[0].url.includes('huggingface'),
+     `manual '${id}' routes to the Hugging Face provider`);
+}
+h = harness({ body: { message: 'hi', mode: 'fallback', models: ['hf-mistral-7b'] } });
+r = await h.run();
+ok(r.usedModel === 'hf-qwen2.5-7b', 'deprecated alias works in fallback models[]');
+h = harness({ body: { message: 'hi', mode: 'fanout', models: ['hf-mistral-7b', 'mistral-small'] } });
+r = await h.run();
+ok(r.statusCode === 200 && h.calls.length === 2, 'deprecated alias works in fanout models[]');
+h = harness({ body: { message: 'hi', mode: 'manual', model: 'nope' } });
+r = await h.run();
+ok(r.statusCode === 400 && r.message.includes('hf-qwen2.5-7b') && !r.message.includes('hf-mistral-7b'), 'unknown-model 400 lists the new id, not the alias');
+h = harness({ body: { message: 'hi', mode: 'manual', model: 'constructor' } });
+r = await h.run();
+ok(r.statusCode === 400, 'prototype property names are not treated as aliases');
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

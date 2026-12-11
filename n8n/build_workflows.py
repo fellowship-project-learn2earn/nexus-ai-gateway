@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Generates the importable n8n workflows from their tested sources:
-  ../sql/*.sql, gateway_engine.js, client_ip.js, build_error.js
+  ../sql/*.sql, gateway_engine.js, master_key.js, client_ip.js, build_error.js
 Run:  python3 n8n/build_workflows.py
 Never hand-edit the generated *.workflow.json -- edit the sources and rebuild.
 """
@@ -85,11 +85,11 @@ UNAVAILABLE = ('={{ { "error": "service_unavailable", '
 def gateway():
     wf = "gateway"
     nodes = [
-        webhook(wf, "Webhook", "POST", "baalebos-ai", [-900, 100]),
-        if_node(wf, "Is Master Key?", [
-            cond(1, "={{ $json.headers['x-api-key'] }}", "string", "equals", "={{ $env.GATEWAY_API_KEY }}"),
-            cond(2, "={{ $json.headers['x-api-key'] }}", "string", "notEmpty", "", single=True),
-        ], [-660, 100]),
+        webhook(wf, "Webhook", "POST", "baalebos-ai", [-1140, 100]),
+        # Constant-time comparison lives in code: n8n's If-node string "equals" is not timing-safe.
+        code(wf, "Master Key Check", read(HERE / "master_key.js"), [-900, 100]),
+        if_node(wf, "Is Master Key?", [cond(1, "={{ $json.isMaster }}", "boolean", "true", "", single=True)],
+                [-660, 100]),
         postgres(wf, "Check Key And Quota", read(SQL / "check_key_and_quota.sql"),
                  "={{ [ $json.headers['x-api-key'] || '', $env.PUBLIC_DAILY_CAP || '5000' ] }}", [-420, 260]),
         if_node(wf, "Allowed?", [cond(1, "={{ $json.allowed }}", "number", "gt", 0)], [-180, 260]),
@@ -99,7 +99,8 @@ def gateway():
         respond(wf, "Respond 503", UNAVAILABLE, [-180, 480], status=503),
     ]
     conns = {
-        "Webhook": {"main": [[link("Is Master Key?")]]},
+        "Webhook": {"main": [[link("Master Key Check")]]},
+        "Master Key Check": {"main": [[link("Is Master Key?")]]},
         "Is Master Key?": {"main": [[link("Gateway Engine")], [link("Check Key And Quota")]]},
         "Check Key And Quota": {"main": [[link("Allowed?")], [link("Respond 503")]]},
         "Allowed?": {"main": [[link("Gateway Engine")], [link("Build Error")]]},

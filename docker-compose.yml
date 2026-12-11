@@ -13,9 +13,14 @@ services:
       - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY}
       - N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS=false
       - N8N_BLOCK_ENV_ACCESS_IN_NODE=false
+      # The master-key check uses crypto.timingSafeEqual.
+      - NODE_FUNCTION_ALLOW_BUILTIN=crypto
 
       # API Keys
       - GATEWAY_API_KEY=${GATEWAY_API_KEY}
+      - IP_HASH_SALT=${IP_HASH_SALT}
+      - PUBLIC_DAILY_CAP=${PUBLIC_DAILY_CAP:-5000}
+      - SIGNUPS_PER_IP_PER_DAY=${SIGNUPS_PER_IP_PER_DAY:-10}
       - GROQ_API_KEY=${GROQ_API_KEY}
       - CEREBRAS_API_KEY=${CEREBRAS_API_KEY}
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY}
@@ -23,6 +28,7 @@ services:
       - MISTRAL_API_KEY=${MISTRAL_API_KEY}
       - COHERE_API_KEY=${COHERE_API_KEY}
       - GITHUB_TOKEN=${GITHUB_TOKEN}
+      - SAMBANOVA_API_KEY=${SAMBANOVA_API_KEY}
       - HF_API_KEY=${HF_API_KEY}
     volumes:
       - n8n_data:/home/node/.n8n

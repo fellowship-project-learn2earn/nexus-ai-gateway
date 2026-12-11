@@ -2,6 +2,7 @@ import json
 from types import SimpleNamespace
 
 import pytest
+import requests
 
 import baalebos_ai.client as client_module
 
@@ -50,6 +51,10 @@ def isolated(monkeypatch, tmp_path):
     async def fake_async_sleep(delay):
         state.async_sleeps.append(delay)
 
+    # The sync client sends through a pooled requests.Session. Route Session calls to the module-level
+    # functions so tests can keep scripting responses with monkeypatch.setattr(requests, "post", ...).
+    monkeypatch.setattr(requests.Session, "post", lambda self, url, **kw: requests.post(url, **kw))
+    monkeypatch.setattr(requests.Session, "get", lambda self, url, **kw: requests.get(url, **kw))
     monkeypatch.setattr(client_module, "_sleep", state.sleeps.append)
     monkeypatch.setattr(client_module, "_async_sleep", fake_async_sleep)
     return state

@@ -130,9 +130,13 @@ def _health_url(api_url: Optional[str]) -> str:
 
 def check_status(api_url: Optional[str] = None, timeout: float = 10.0) -> dict:
     """GET the gateway's health endpoint. Needs no API key."""
+    return _check_status_with(requests.get, api_url, timeout)
+
+
+def _check_status_with(get, api_url: Optional[str], timeout: float) -> dict:
     url = _health_url(api_url)
     try:
-        resp = requests.get(url, timeout=timeout)
+        resp = get(url, timeout=timeout)
     except requests.RequestException as exc:
         raise BaalebosConnectionError(f"Could not reach the gateway ({url}): {describe_network_error(exc)}") from exc
     if resp.status_code != 200:
@@ -149,6 +153,9 @@ class BaalebosAI:
 
     >>> client = BaalebosAI()            # no key needed: one is registered on first use
     >>> client.chat("explain recursion in one sentence")
+
+    Requests share one HTTP connection pool, so later calls skip the TCP and TLS handshake.
+    Call close(), or use the client as a context manager, to release it early.
     """
 
     def __init__(
@@ -165,6 +172,25 @@ class BaalebosAI:
         # A key we registered ourselves can be replaced automatically if the gateway stops
         # recognising it (e.g. after a database rebuild). A key you supplied is never swapped.
         self._managed_key = self._api_key is None
+        self._http: Optional[requests.Session] = None
+
+    @property
+    def _session(self) -> requests.Session:
+        if self._http is None:
+            self._http = requests.Session()
+        return self._http
+
+    def close(self) -> None:
+        """Release pooled connections. The client opens a new pool if it is used again."""
+        if self._http is not None:
+            self._http.close()
+            self._http = None
+
+    def __enter__(self) -> "BaalebosAI":
+        return self
+
+    def __exit__(self, *exc_info) -> None:
+        self.close()
 
     @property
     def api_key(self) -> str:
@@ -184,7 +210,7 @@ class BaalebosAI:
             if attempt:
                 _sleep(0.5 * 2 ** (attempt - 1))
             try:
-                resp = requests.post(
+                resp = self._session.post(
                     self.api_url,
                     json=payload,
                     headers={"Content-Type": "application/json", "x-api-key": self.api_key},
@@ -264,7 +290,7 @@ class BaalebosAI:
         raise last
 
     def status(self) -> dict:
-        return check_status(self.api_url, timeout=min(self.timeout, 10.0))
+        return _check_status_with(self._session.get, self.api_url, min(self.timeout, 10.0))
 
 
 # --------------------------------------------------------------------------------------
@@ -277,6 +303,9 @@ class AsyncBaalebosAI:
 
     Note: `api_key` is None until the first request when no key was supplied, because registering
     a key needs the network and a constructor can't await.
+
+    Requests share one httpx.AsyncClient (one connection pool), created on first use in each event
+    loop. Call `await aclose()`, or use `async with AsyncBaalebosAI() as client:`, to release it.
     """
 
     def __init__(
@@ -294,6 +323,29 @@ class AsyncBaalebosAI:
         self._transport = _transport
         self._api_key = api_key or os.getenv("BAALEBOS_API_KEY") or None
         self._managed_key = self._api_key is None
+        self._http: Optional[httpx.AsyncClient] = None
+        self._http_loop: Optional[asyncio.AbstractEventLoop] = None
+
+    def _client(self) -> httpx.AsyncClient:
+        # Pooled connections can't cross event loops: a new loop (e.g. a second asyncio.run()) gets a
+        # fresh pool. The old one's sockets belong to a loop that has already been closed.
+        loop = asyncio.get_running_loop()
+        if self._http is None or self._http.is_closed or self._http_loop is not loop:
+            self._http = httpx.AsyncClient(timeout=self.timeout, transport=self._transport)
+            self._http_loop = loop
+        return self._http
+
+    async def aclose(self) -> None:
+        """Release pooled connections. The client opens a new pool if it is used again."""
+        if self._http is not None:
+            http, self._http, self._http_loop = self._http, None, None
+            await http.aclose()
+
+    async def __aenter__(self) -> "AsyncBaalebosAI":
+        return self
+
+    async def __aexit__(self, *exc_info) -> None:
+        await self.aclose()
 
     @property
     def api_key(self) -> Optional[str]:
@@ -320,30 +372,30 @@ class AsyncBaalebosAI:
     async def _post(self, payload: dict) -> httpx.Response:
         last_exc: Optional[Exception] = None
         key = await self._ensure_key()
-        async with httpx.AsyncClient(timeout=self.timeout, transport=self._transport) as http:
-            for attempt in range(self.max_retries + 1):
-                if attempt:
-                    await _async_sleep(0.5 * 2 ** (attempt - 1))
-                try:
-                    resp = await http.post(
-                        self.api_url,
-                        json=payload,
-                        headers={"Content-Type": "application/json", "x-api-key": self._api_key or key},
-                    )
-                except (httpx.ConnectError, httpx.ConnectTimeout) as exc:  # never reached the server
-                    last_exc = exc
-                    continue
-                except httpx.TimeoutException as exc:
-                    raise BaalebosConnectionError(
-                        f"Request to {self.api_url} timed out after {self.timeout:g}s."
-                    ) from exc
-                except httpx.TransportError as exc:
-                    raise BaalebosConnectionError(
-                        f"Could not reach the gateway at {self.api_url}: {describe_network_error(exc)}"
-                    ) from exc
-                if resp.status_code in _RETRY_STATUSES and attempt < self.max_retries:
-                    continue
-                return resp
+        http = self._client()
+        for attempt in range(self.max_retries + 1):
+            if attempt:
+                await _async_sleep(0.5 * 2 ** (attempt - 1))
+            try:
+                resp = await http.post(
+                    self.api_url,
+                    json=payload,
+                    headers={"Content-Type": "application/json", "x-api-key": self._api_key or key},
+                )
+            except (httpx.ConnectError, httpx.ConnectTimeout) as exc:  # never reached the server
+                last_exc = exc
+                continue
+            except httpx.TimeoutException as exc:
+                raise BaalebosConnectionError(
+                    f"Request to {self.api_url} timed out after {self.timeout:g}s."
+                ) from exc
+            except httpx.TransportError as exc:
+                raise BaalebosConnectionError(
+                    f"Could not reach the gateway at {self.api_url}: {describe_network_error(exc)}"
+                ) from exc
+            if resp.status_code in _RETRY_STATUSES and attempt < self.max_retries:
+                continue
+            return resp
         raise BaalebosConnectionError(
             f"Could not reach the gateway at {self.api_url}: {describe_network_error(last_exc)}"
         ) from last_exc
@@ -399,8 +451,7 @@ class AsyncBaalebosAI:
     async def status(self) -> dict:
         url = _health_url(self.api_url)
         try:
-            async with httpx.AsyncClient(timeout=min(self.timeout, 10.0), transport=self._transport) as http:
-                resp = await http.get(url)
+            resp = await self._client().get(url, timeout=min(self.timeout, 10.0))
         except httpx.HTTPError as exc:
             raise BaalebosConnectionError(
                 f"Could not reach the gateway ({url}): {describe_network_error(exc)}"

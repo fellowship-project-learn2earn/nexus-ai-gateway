@@ -1,0 +1,116 @@
+# Roadmap
+
+This roadmap turns the gateway from a free-tier proxy into a daily-driver developer CLI and a cost-aware coding agent.
+Each item is meant to ship as its own reviewable PR, with an acceptance criterion that CI can check.
+
+Priorities:
+- **P0**: security or maintenance debt.
+- **P1**: unlocks the developer-tool use case.
+- **P2**: agent capabilities.
+
+## Done (1.1.1)
+
+- [x] Removed the duplicate Python packages (`baalebos-ai-package/`, `clients/python/`) and the superseded workflow.
+- [x] Signup rate-limit bypass in `n8n/client_ip.js` closed: requests with no proxy headers share one bucket.
+- [x] Constant-time master-key comparison (`n8n/master_key.js`).
+- [x] The Python SDK reuses one HTTP connection pool (sync and async).
+- [x] Partial covering index for the global daily-cap aggregate.
+- [x] `hf-mistral-7b` renamed to `hf-qwen2.5-7b`, with a deprecated alias.
+- [x] Project URLs standardised.
+
+## Phase 1: gateway foundations
+
+### P1: hashed API keys
+- Store `sha256(api_key)` instead of the raw token, and issue keys as `blb_<8-hex prefix>_<secret>`. The prefix is
+  for display and lookup only.
+- Migration: add `api_key_hash`, backfill it from existing rows, and switch `check_key_and_quota.sql` to look up by
+  hash. Drop the plaintext column one release later.
+- **Accept:** `tests/node/sql.test.mjs` proves an old plaintext key still works after the backfill, and that a
+  newly minted key is never stored in plaintext.
+
+### P1: hot-path counters out of the table scan
+- Move per-key RPM/RPD counters and the public daily cap to Redis/Valkey: `INCR` plus `EXPIRE` at 00:00 UTC.
+  Postgres stays the system of record for keys, and usage is flushed to it periodically.
+- Fallback if Redis is not an option: a single-row `public_usage(day, used)` counter updated in the same
+  statement, which takes the `SUM()` off the request path.
+- **Accept:** quota checks cost O(1) per request; a load test at 50 concurrent requests shows no lock waits on
+  `api_keys`.
+
+### P1: OpenAI-compatible gateway service (replaces the n8n hot path)
+- New service under `gateway/`. Recommended stack: Python FastAPI with `httpx`; LiteLLM is a reasonable base for the
+  provider adapters.
+- Endpoints:
+  - `POST /v1/chat/completions`, with `messages[]`, `stream` (SSE), `tools` / `tool_choice`, `response_format`,
+    `temperature` and `max_tokens`;
+  - `GET /v1/models`;
+  - the existing `/baalebos-ai` contract, kept as a compatibility shim so SDK 1.x keeps working.
+- Message budget per provider context window, replacing the flat 8,000-character cap.
+- n8n stays for asynchronous jobs: alerts, daily reports and webhooks.
+- **Accept:**
+  - The official `openai` Python SDK and one editor/agent client (Aider or Continue) work against it unmodified.
+  - Contract tests run against mocked providers for every adapter.
+
+### P1: health-aware routing
+- Track a rolling EWMA of latency and the error rate for each provider.
+- On a 429, honour `Retry-After` and open a circuit breaker for that provider (60 s by default).
+- Tag each provider with its capabilities (`supports_tools`, `supports_json`, `context_window`, `speed_tier`), and
+  route only to providers that can serve the request.
+- **Accept:** a test shows that a provider answering 429 is skipped on the next request and retried after its
+  cooldown.
+
+### P1: TypeScript SDK parity
+- Bring `clients/typescript` up to 1.1.x:
+  - auto-signup, and re-registration after a 401;
+  - retries;
+  - `chatRaw`, `chatJson` and `status`;
+  - all four routing modes.
+- Add a CI job that runs `tsc --noEmit` and the Node tests.
+
+## Phase 2: `ai` as an everyday CLI
+
+- **P1, streaming output:**
+  - Render tokens as they arrive.
+  - When stdout is a TTY, render Markdown and code with `rich`; when piped, print plain text.
+- **P1, context injection:**
+  - `@path` file references in prompts;
+  - `--diff`, which attaches `git diff --staged`;
+  - `--tree`, which attaches a repository outline;
+  - project conventions loaded from `AGENTS.md` / `.ai.md`.
+- **P1, sessions:**
+  - `ai` with no arguments opens a REPL, and `ai -c` continues the last session;
+  - history is kept in `~/.local/share/baalebos_ai/history.db` (SQLite).
+- **P1, shell assistant:** `ai -x "<task>"` proposes a command, explains its flags, then asks
+  `[Run / Edit / Copy / Cancel]`.
+- **P2, bring your own key (BYOK):**
+  - Local provider profiles, set with `ai config set groq.key ...`.
+  - When the shared gateway returns 429, the CLI falls back to the user's own keys.
+- **Accept:**
+  - `ai "..." | cat` emits no ANSI codes.
+  - A streamed response shows its first token in under 1.5 s with a warm pool.
+
+## Phase 3: coding agent
+
+- **P2, tool-calling normalisation:**
+  - Normalise OpenAI-style `tools` / `tool_calls` across providers.
+  - Models with unreliable native tool calling fall back to a ReAct JSON schema, building on
+    `baalebos_ai/structured.py`.
+- **P2, agent runtime** (`baalebos_ai/agent/`):
+  - a bounded PLAN → TOOL_CALL → OBSERVE → VERIFY → RESPOND loop;
+  - `max_steps`, plus token and request budgets.
+- **P2, tools:**
+  - `read_file` (by line range), `list_dir` / `glob` and `grep`;
+  - `edit_file` (search and replace, or a unified-diff patch);
+  - `run_command` (with a timeout and truncated output);
+  - `git_status` and `git_diff`;
+  - an MCP client configured in `~/.config/baalebos_ai/config.toml`.
+- **P2, quota engineering:**
+  - Tiered sub-routing: strong models plan and edit, while fast 8B models summarise and triage.
+  - Pin one provider for a whole session, and hand off on a 429 or 5xx.
+  - Compact old tool output after 3–4 turns.
+- **P2, permissions:**
+  - Reads run automatically.
+  - Edits show a diff preview first.
+  - `run_command` needs explicit approval or a command allowlist.
+  - `--yolo` is allowed only inside ephemeral containers.
+- **P2, evaluation harness:** 15–20 real repository tasks, measuring patch correctness, tool-schema compliance and
+  failover in the middle of a task, across providers.

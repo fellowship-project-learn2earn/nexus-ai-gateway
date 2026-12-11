@@ -146,7 +146,8 @@ endpoints are derived from it automatically.
 ```bash
 pip install -e ".[dev]"
 pytest                                       # SDK, async client, API-compatibility and workflow tests
-cd tests/node && npm install && npm test     # SQL and gateway-engine tests (real Postgres engine, mocked providers)
+cd tests/node && npm install && npm test     # SQL, gateway-engine and code-node tests (real Postgres engine, mocked providers)
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Licensed under MIT.
+Planned work (OpenAI-compatible streaming gateway, CLI upgrades, coding agent) is tracked in
+[docs/ROADMAP.md](docs/ROADMAP.md). See [CONTRIBUTING.md](CONTRIBUTING.md). Licensed under MIT.

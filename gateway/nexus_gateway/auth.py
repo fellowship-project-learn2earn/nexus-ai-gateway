@@ -26,16 +26,24 @@ class QuotaStore(Protocol):
     async def check(self, api_key: str) -> tuple[bool, bool]:
         """Count one request for this key if allowed. Returns (allowed, known)."""
 
+    async def create_key(self, client_ip: str, max_per_day: int, salt: str) -> Optional[str]:
+        """Mint a key for this network, or None if it already had max_per_day keys in 24 hours."""
+
 
 class PostgresQuotaStore:
     def __init__(self, pool, sql_dir: Path, public_daily_cap: int):
         self.pool = pool
         self.sql = (sql_dir / "check_key_and_quota.sql").read_text(encoding="utf-8")
+        self.create_sql = (sql_dir / "create_key.sql").read_text(encoding="utf-8")
         self.public_daily_cap = public_daily_cap
 
     async def check(self, api_key: str) -> tuple[bool, bool]:
         row = await self.pool.fetchrow(self.sql, api_key, self.public_daily_cap)
         return bool(row["allowed"]), bool(row["known"])
+
+    async def create_key(self, client_ip: str, max_per_day: int, salt: str) -> Optional[str]:
+        row = await self.pool.fetchrow(self.create_sql, client_ip, max_per_day, salt)
+        return row["api_key"]
 
 
 def presented_key(headers: Mapping[str, str]) -> str:

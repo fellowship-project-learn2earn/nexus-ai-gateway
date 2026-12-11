@@ -42,6 +42,18 @@ async def test_global_public_cap_and_team_bypass(pool):
     assert await store.check("team") == (True, True)
 
 
+async def test_signup_mints_keys_with_a_per_network_limit(pool):
+    store = PostgresQuotaStore(pool, DEFAULT_SQL_DIR, public_daily_cap=1000)
+    first = await store.create_key("203.0.113.7", 2, "salt")
+    second = await store.create_key("203.0.113.7", 2, "salt")
+    assert first and second and first != second and len(first) == 64
+    assert await store.create_key("203.0.113.7", 2, "salt") is None  # third from the same network today
+    assert await store.create_key("198.51.100.1", 2, "salt")  # another network is unaffected
+    assert await store.check(first) == (True, True)
+    stored = await pool.fetchval("SELECT signup_ip_hash FROM api_keys WHERE api_key=$1", first)
+    assert stored and "203.0.113.7" not in stored  # only a salted hash is kept
+
+
 async def test_end_to_end_through_the_app(pool, upstream):
     """The real app, with a database key, a real asyncpg pool and DATABASE_URL wiring."""
     import httpx

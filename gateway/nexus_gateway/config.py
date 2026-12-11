@@ -37,6 +37,8 @@ class Settings:
     cooldown_s: float
     failure_threshold: int
     failure_cooldown_s: float
+    signups_per_ip_per_day: int
+    ip_hash_salt: str = field(repr=False)
 
     @classmethod
     def from_env(cls, env: Optional[Mapping[str, str]] = None) -> "Settings":
@@ -56,4 +58,7 @@ class Settings:
             cooldown_s=_num(env, "PROVIDER_COOLDOWN_S", 60),
             failure_threshold=max(1, int(_num(env, "PROVIDER_FAILURE_THRESHOLD", 3))),
             failure_cooldown_s=_num(env, "PROVIDER_FAILURE_COOLDOWN_S", 30),
+            signups_per_ip_per_day=int(_num(env, "SIGNUPS_PER_IP_PER_DAY", 10)),
+            # Same default as the n8n signup workflow, so both gateways hash an IP into the same bucket.
+            ip_hash_salt=env.get("IP_HASH_SALT") or "baalebos",
         )

@@ -3,6 +3,7 @@
 POST /v1/chat/completions   chat, with SSE streaming (`stream: true`), tools and JSON mode
 GET  /v1/models             the routable model ids ("auto" plus each configured provider)
 GET  /health                liveness; per-provider detail for the master key
+plus the n8n gateway's API (/baalebos-ai, -signup, -health; also under /webhook/), see legacy.py.
 
 Responses are standard OpenAI objects. Gateway-specific information rides in an `x_baalebos` field (ignored by
 OpenAI SDKs) and an `x-baalebos-provider` header: which provider answered and the failover path taken.
@@ -20,7 +21,7 @@ import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from . import __version__
+from . import __version__, legacy
 from . import providers as prov
 from .auth import Authenticator, PostgresQuotaStore, QuotaStore
 from .breaker import Breaker
@@ -31,8 +32,7 @@ from .router import Router
 log = logging.getLogger("nexus_gateway")
 
 ROLES = {"system", "developer", "user", "assistant", "tool"}
-SENSITIVE = ("ssn", "bvn", "nin", "password", "passport", "salary", "medical", "diagnosis", "bank account",
-             "credit card")
+SENSITIVE = legacy.SENSITIVE
 
 
 def validate_chat_request(body: Any, max_input_chars: int) -> dict:
@@ -193,4 +193,5 @@ def create_app(settings: Optional[Settings] = None, *, http_client: Optional[htt
                                  headers={"x-baalebos-provider": routed.provider.id, "Cache-Control": "no-cache",
                                           "X-Accel-Buffering": "no"})
 
+    legacy.register(app, settings)
     return app

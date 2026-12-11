@@ -67,7 +67,8 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install --upgrade pip
-      - run: pip install -e "gateway[dev]"
+      # The root SDK too: gateway/tests/test_legacy.py drives SDK 1.x against a live gateway.
+      - run: pip install -e . -e "gateway[dev]"
       - name: Lint
         run: ruff check gateway
       - name: Tests (incl. real Postgres)

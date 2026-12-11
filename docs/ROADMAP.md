@@ -51,11 +51,13 @@ Slice 1 shipped in `gateway/`; see [gateway/README.md](../gateway/README.md).
   `/health`.
 - [x] Accept: the official `openai` SDK works unmodified (`gateway/tests/test_openai_sdk.py`), and contract tests run
   against mocked providers.
-- [ ] Native streaming for Gemini (`streamGenerateContent`) and Cohere (v2 stream events).
-- [ ] Tool-call translation for Gemini and Cohere. Until then the router sends tool requests only to providers that
-  support tools.
-- [ ] Per-provider context-window budgets. Today there is one `MAX_INPUT_CHARS` cap (default 200k characters).
-- [ ] A `/baalebos-ai` compatibility shim, so SDK 1.x can switch over; then move the SDK and CLI to `/v1`.
+- [x] Native streaming for Gemini (`streamGenerateContent`) and Cohere (v2 stream events).
+- [x] Tool-call translation for Gemini and Cohere, both ways, streamed included.
+- [x] Per-provider context-window budgets: requests that are too large skip small-window providers.
+- [x] The `/baalebos-ai` API (chat, signup and health, also under `/webhook/`) served unchanged. SDK 1.x is tested
+  against it end to end.
+- [ ] Switch over: route the public hostname to this service, then retire the n8n request workflows.
+- [ ] Move the SDK and CLI to `/v1` (streaming, `messages[]`). This is the Phase 2 CLI work.
 - [ ] Accept: Aider or Continue run against it unmodified, verified against a staging deployment.
 
 ### P1: health-aware routing

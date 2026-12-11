@@ -9,12 +9,12 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/baalebos-cloud/nexus-ai-gateway.git"
+    "url": "https://github.com/fellowship-project-learn2earn/nexus-ai-gateway.git"
   },
   "bugs": {
-    "url": "https://github.com/baalebos-cloud/nexus-ai-gateway/issues"
+    "url": "https://github.com/fellowship-project-learn2earn/nexus-ai-gateway/issues"
   },
-  "homepage": "https://github.com/baalebos-cloud/nexus-ai-gateway#readme",
+  "homepage": "https://github.com/fellowship-project-learn2earn/nexus-ai-gateway#readme",
   "scripts": {
     "build": "tsc",
     "prepublishOnly": "npm run build"

@@ -4,9 +4,6 @@ The gateway is three n8n workflows plus one Postgres table. **This repository is
 workflow JSON in `n8n/` is generated from tested sources (`python3 n8n/build_workflows.py`), so losing an n8n
 instance never means losing the workflows.
 
-`n8n/multi-llm-gateway-free.json` is the earlier single-key workflow. It is superseded by
-`gateway.workflow.json` and kept only for reference; don't run both on the same webhook path.
-
 Self-hosted n8n only. These workflows read secrets with `$env.*`, which n8n Cloud blocks, and the Variables
 feature (`$vars`) is Enterprise-only on self-hosted n8n.
 
@@ -23,6 +20,7 @@ feature (`$vars`) is Enterprise-only on self-hosted n8n.
 | `IP_HASH_SALT` | random string; signup IPs are stored only as a salted hash |
 | `PUBLIC_DAILY_CAP` | optional, default `5000`: total requests per day across all non-master keys |
 | `SIGNUPS_PER_IP_PER_DAY` | optional, default `10` (mobile carriers share IPs, so don't set it too low) |
+| `NODE_FUNCTION_ALLOW_BUILTIN` | `crypto`: the master-key check compares keys in constant time with Node's `crypto` module |
 | `GATEWAY_DEADLINE_MS` | optional, default `60000`: stop trying new providers after this long |
 | `<PREFIX>_MODEL`, `<PREFIX>_URL` | optional overrides per provider, prefixes `GROQ`, `CEREBRAS`, `OPENROUTER`, `MISTRAL`, `COHERE`, `GITHUB`, `SAMBANOVA`, `HF`; plus `GEMINI_MODEL`. A retired model is fixed by changing a variable, not code |
 

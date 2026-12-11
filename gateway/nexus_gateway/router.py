@@ -5,12 +5,14 @@
 - a provider id (see GET /v1/models): only that provider.
 - the extension field `models: [...]` (with model "auto"): those providers, in that order.
 
-Providers that can't serve the request (tools or JSON mode they don't support) or whose circuit is open are
-skipped. Streaming fails over only until the first chunk arrives; after that the client has text, so a
-mid-stream failure ends the stream with an error event instead of silently restarting on another model.
+Providers that can't serve the request (tools or JSON mode they don't support, or a context window too small
+for the prompt plus max_tokens) or whose circuit is open are skipped. Streaming fails over only until the first
+chunk arrives; after that the client has text, so a mid-stream failure ends the stream with an error event
+instead of silently restarting on another model.
 """
 from __future__ import annotations
 
+import asyncio
 import time
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Dict, List, Mapping, Optional, Sequence
@@ -97,12 +99,17 @@ class Router:
             if not chain:
                 raise APIError(503, "no_providers", "no providers are configured on this gateway")
 
+        which = f"model '{model}'" if explicit else "none of the selected models"
         tools, json_mode = needs_tools(req), needs_json(req)
         capable = [p for p in chain if (not tools or p.supports_tools) and (not json_mode or p.supports_json)]
         if not capable:
             need = "tool calling" if tools else "JSON mode"
-            which = f"model '{model}'" if explicit else "none of the selected models"
             raise APIError(400, "unsupported_feature", f"{which} supports {need}")
+        needed = prov.estimate_tokens(req) + (req["max_tokens"] if isinstance(req.get("max_tokens"), int) else 0)
+        capable = [p for p in capable if needed <= p.context_tokens]
+        if not capable:
+            raise APIError(400, "context_length_exceeded",
+                           f"the request needs about {needed} tokens; {which} has a large enough context window")
 
         ready = [p for p in capable if self.breaker.available(p.id)]
         if not ready:
@@ -146,6 +153,22 @@ class Router:
             attempts.append(Attempt(p.name, p.id, True))
             return Routed(p, attempts), result
         raise self._exhausted(attempts)
+
+    async def fanout(self, req: Mapping[str, Any]) -> List[tuple[prov.Provider, Optional[dict], Attempt]]:
+        """Ask every selected provider in parallel (the legacy API's `fanout` mode)."""
+        timeout = self._budget(self.clock()) or self.provider_timeout_s
+
+        async def one(p: prov.Provider):
+            t0 = self.clock()
+            try:
+                result = await prov.complete(p, self.http, req, timeout)
+            except UpstreamError as err:
+                self.breaker.record_failure(p.id, err)
+                return p, None, Attempt(p.name, p.id, False, err.status, str(err))
+            self.breaker.record_success(p.id, self.clock() - t0)
+            return p, result, Attempt(p.name, p.id, True)
+
+        return list(await asyncio.gather(*(one(p) for p in self.select(req))))
 
     async def stream(self, req: Mapping[str, Any]) -> tuple[Routed, AsyncIterator[dict]]:
         """Returns once a provider has produced its first chunk. The iterator yields that chunk first."""

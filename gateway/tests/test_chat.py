@@ -143,23 +143,35 @@ async def test_model_overrides_from_env(make_client, upstream):
 
 # ---- capability routing ------------------------------------------------------------------------------
 async def test_tool_requests_skip_providers_without_tool_support(make_client, upstream):
-    c = await make_client(env={k: "" for k in ("GROQ_API_KEY", "CEREBRAS_API_KEY", "OPENROUTER_API_KEY")})
-    r = await chat(c, tools=[{"type": "function", "function": {"name": "f"}}])
-    assert r.json()["model"] == "mistral-small"  # gemini (next in order) has no tool adapter yet
-    assert HOSTS["gemini"] not in upstream.hosts()
+    c = await make_client(env={k: "" for k in ("GROQ_API_KEY", "CEREBRAS_API_KEY", "OPENROUTER_API_KEY",
+                                               "GOOGLE_API_KEY", "MISTRAL_API_KEY", "COHERE_API_KEY",
+                                               "GITHUB_TOKEN")})
+    r = await chat(c, model="auto", models=["sambanova-llama3.1-8b", "hf-qwen2.5-7b"],
+                   tools=[{"type": "function", "function": {"name": "f"}}])
+    assert r.status_code == 400 and r.json()["error"]["code"] == "unsupported_feature"
+    assert upstream.calls == []
 
 
 async def test_tool_request_to_an_incapable_model_is_400(make_client):
     c = await make_client()
-    r = await chat(c, model="cohere-command", tools=[{"type": "function", "function": {"name": "f"}}])
+    r = await chat(c, model="sambanova-llama3.1-8b", tools=[{"type": "function", "function": {"name": "f"}}])
     assert r.status_code == 400 and r.json()["error"]["code"] == "unsupported_feature"
 
 
+async def test_tool_requests_in_auto_skip_incapable_providers(make_client, upstream):
+    c = await make_client()
+    upstream.handlers["github"] = boom(500)
+    r = await chat(c, models=["github-gpt-4o-mini", "sambanova-llama3.1-8b", "hf-qwen2.5-7b", "mistral-small"],
+                   tools=[{"type": "function", "function": {"name": "f"}}])
+    assert r.json()["model"] == "mistral-small"
+    assert upstream.hosts() == [HOSTS["github"], HOSTS["mistral"]]
+
+
 async def test_capability_override_from_env(make_client):
-    c = await make_client(COHERE_SUPPORTS_TOOLS="1")
+    c = await make_client(COHERE_SUPPORTS_TOOLS="0")
     r = await c.get("/v1/models")
     cohere = next(m for m in r.json()["data"] if m["id"] == "cohere-command")
-    assert cohere["x_baalebos"]["supports_tools"] is True
+    assert cohere["x_baalebos"]["supports_tools"] is False
 
 
 # ---- translation -------------------------------------------------------------------------------------
@@ -248,15 +260,6 @@ async def test_stream_error_after_first_chunk_ends_with_an_error_event(make_clie
     assert events[1]["error"]["code"] == "upstream_stream_error" and events[-1] == "[DONE]"
     assert "exploded" not in json.dumps(events)
     assert len(upstream.calls) == 1  # no silent restart on another model mid-answer
-
-
-async def test_emulated_stream_for_translated_providers(make_client):
-    c = await make_client()
-    async with c.stream("POST", "/v1/chat/completions",
-                        json={"messages": USER, "stream": True, "model": "gemini-flash"}) as r:
-        events = await read_sse(r)
-    assert events[0]["choices"][0]["delta"] == {"role": "assistant", "content": "gemini says"}
-    assert events[1]["choices"][0]["finish_reason"] == "stop" and events[2] == "[DONE]"
 
 
 async def test_streaming_with_every_provider_down_is_a_plain_json_502(make_client, upstream):

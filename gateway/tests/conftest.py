@@ -36,6 +36,39 @@ def sse_reply(*pieces, finish="stop"):
     return httpx.Response(200, text=body, headers={"content-type": "text/event-stream"})
 
 
+def gemini_sse(*parts, finish="STOP", usage=None):
+    """streamGenerateContent?alt=sse: one data line per part; the last carries finishReason/usage."""
+    lines = []
+    for i, part in enumerate(parts):
+        cand = {"content": {"role": "model", "parts": [part]}}
+        if i == len(parts) - 1:
+            cand["finishReason"] = finish
+        item = {"candidates": [cand]}
+        if usage and i == len(parts) - 1:
+            item["usageMetadata"] = usage
+        lines.append(item)
+    body = "".join(f"data: {json.dumps(x)}\r\n\r\n" for x in lines)
+    return httpx.Response(200, text=body, headers={"content-type": "text/event-stream"})
+
+
+def cohere_sse(*events, finish="COMPLETE", usage=None):
+    """Cohere v2 stream. events: ("content-delta", text) | ("tool-call-start", id, name)
+    | ("tool-call-delta", args)."""
+    out = [{"type": "message-start", "delta": {"message": {"role": "assistant"}}}]
+    for ev in events:
+        if ev[0] == "content-delta":
+            out.append({"type": "content-delta", "index": 0, "delta": {"message": {"content": {"text": ev[1]}}}})
+        elif ev[0] == "tool-call-start":
+            out.append({"type": "tool-call-start", "index": 0, "delta": {"message": {"tool_calls": {
+                "id": ev[1], "type": "function", "function": {"name": ev[2], "arguments": ""}}}}})
+        elif ev[0] == "tool-call-delta":
+            out.append({"type": "tool-call-delta", "index": 0, "delta": {"message": {"tool_calls": {
+                "function": {"arguments": ev[1]}}}}})
+    out.append({"type": "message-end", "delta": {"finish_reason": finish, "usage": usage or {}}})
+    body = "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in out)
+    return httpx.Response(200, text=body, headers={"content-type": "text/event-stream"})
+
+
 class Upstream:
     """Scripted providers. handlers maps a HOSTS key to a callable(request) -> httpx.Response (or raises)."""
 
@@ -48,13 +81,17 @@ class Upstream:
         for name, host in HOSTS.items():
             if request.url.host == host and name in self.handlers:
                 return self.handlers[name](request)
+        body = json.loads(request.content)
         if request.url.host == HOSTS["gemini"]:
+            if "streamGenerateContent" in request.url.path:
+                return gemini_sse({"text": "gemini "}, {"text": "says"}, finish="STOP")
             return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": "gemini says"}]},
                                                              "finishReason": "STOP"}]})
         if request.url.host == HOSTS["cohere"]:
+            if body.get("stream"):
+                return cohere_sse(("content-delta", "cohere "), ("content-delta", "says"))
             return httpx.Response(200, json={"message": {"content": [{"type": "text", "text": "cohere says"}]},
                                              "finish_reason": "COMPLETE"})
-        body = json.loads(request.content)
         if body.get("stream"):
             return sse_reply("default ", "answer")
         return openai_reply("default-answer")
@@ -71,6 +108,17 @@ class FakeQuota:
         self.keys = dict(keys or {})  # key -> remaining requests
         self.fail = fail
         self.checked: List[str] = []
+        self.signups: List[tuple] = []
+
+    async def create_key(self, client_ip, max_per_day, salt):
+        if self.fail:
+            raise ConnectionError("db down")
+        self.signups.append((client_ip, max_per_day, salt))
+        if sum(1 for s in self.signups if s[0] == client_ip) > max_per_day:
+            return None
+        key = f"minted-{len(self.signups)}"
+        self.keys[key] = 50
+        return key
 
     async def check(self, api_key):
         self.checked.append(api_key)

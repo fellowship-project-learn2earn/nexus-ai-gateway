@@ -5,6 +5,7 @@ const schema = fs.readFileSync(D + 'schema.sql', 'utf8');
 const checkSql = fs.readFileSync(D + 'check_key_and_quota.sql', 'utf8');
 const createSql = fs.readFileSync(D + 'create_key.sql', 'utf8');
 const scrubSql = fs.readFileSync(D + 'scrub_plaintext_keys.sql', 'utf8');
+const knownSql = fs.readFileSync(D + 'check_key.sql', 'utf8');
 const KEY_RE = /^blb_[0-9a-f]{8}_[0-9a-f]{64}$/;
 import { createHash } from 'crypto';
 const sha = (s) => createHash('sha256').update(s, 'utf8').digest('hex');
@@ -92,6 +93,15 @@ ok(allowed === 3, 'global cap of 3 stops public traffic after 3 requests total')
 r = await check('a','3');
 ok(r.allowed === 0 && r.known === true, 'over the global cap -> 429, not 401');
 ok((await check('team','3')).allowed === 1, 'team keys bypass the global cap');
+
+// ---- check_key: a valid key, counting nothing (GET /v1/models) ----
+const known = async (key) => (await db.query(knownSql, [key])).rows[0].known;
+const countsBefore = (await db.query(`SELECT SUM(daily_request_count)::int d, SUM(total_request_count)::int t FROM api_keys`)).rows[0];
+ok((await known('a')) === true && (await known('team')) === true, 'check_key: a stored key is known');
+ok((await known('nope')) === false && (await known(sha('a'))) === false && (await known("x' OR '1'='1")) === false,
+   'check_key: unknown keys, the stored hash itself and an injection string are not');
+const countsAfter = (await db.query(`SELECT SUM(daily_request_count)::int d, SUM(total_request_count)::int t FROM api_keys`)).rows[0];
+ok(countsAfter.d === countsBefore.d && countsAfter.t === countsBefore.t, 'check_key counts nothing');
 
 // ---- public_usage: the global-cap counter ----
 // The rule: for every day, the counter equals what the earlier statement SUM()ed from api_keys.

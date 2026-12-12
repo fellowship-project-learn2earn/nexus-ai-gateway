@@ -1,5 +1,3 @@
-version: "3.8"
-
 services:
   n8n:
     image: docker.n8n.io/n8nio/n8n:latest
@@ -8,6 +6,8 @@ services:
       - N8N_HOST=${N8N_HOST}
       - N8N_PROTOCOL=https
       - N8N_PORT=5678
+      # N8N_WEBHOOK_URL replaces WEBHOOK_URL (deprecated in n8n 2.35); set both while older images may run.
+      - N8N_WEBHOOK_URL=https://${N8N_HOST}/
       - WEBHOOK_URL=https://${N8N_HOST}/
       - GENERIC_TIMEZONE=${GENERIC_TIMEZONE:-Africa/Lagos}
       - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY}
@@ -21,6 +21,7 @@ services:
       - IP_HASH_SALT=${IP_HASH_SALT}
       - PUBLIC_DAILY_CAP=${PUBLIC_DAILY_CAP:-5000}
       - SIGNUPS_PER_IP_PER_DAY=${SIGNUPS_PER_IP_PER_DAY:-10}
+      - GATEWAY_DEADLINE_MS=${GATEWAY_DEADLINE_MS:-}
       - GROQ_API_KEY=${GROQ_API_KEY}
       - CEREBRAS_API_KEY=${CEREBRAS_API_KEY}
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY}
@@ -30,6 +31,25 @@ services:
       - GITHUB_TOKEN=${GITHUB_TOKEN}
       - SAMBANOVA_API_KEY=${SAMBANOVA_API_KEY}
       - HF_API_KEY=${HF_API_KEY}
+      # Optional per-provider model / URL overrides (empty = the built-in default). Keep both gateways identical.
+      - GROQ_MODEL=${GROQ_MODEL:-}
+      - GROQ_URL=${GROQ_URL:-}
+      - CEREBRAS_MODEL=${CEREBRAS_MODEL:-}
+      - CEREBRAS_URL=${CEREBRAS_URL:-}
+      - OPENROUTER_MODEL=${OPENROUTER_MODEL:-}
+      - OPENROUTER_URL=${OPENROUTER_URL:-}
+      - GEMINI_MODEL=${GEMINI_MODEL:-}
+      - GEMINI_URL=${GEMINI_URL:-}
+      - MISTRAL_MODEL=${MISTRAL_MODEL:-}
+      - MISTRAL_URL=${MISTRAL_URL:-}
+      - COHERE_MODEL=${COHERE_MODEL:-}
+      - COHERE_URL=${COHERE_URL:-}
+      - GITHUB_MODEL=${GITHUB_MODEL:-}
+      - GITHUB_URL=${GITHUB_URL:-}
+      - SAMBANOVA_MODEL=${SAMBANOVA_MODEL:-}
+      - SAMBANOVA_URL=${SAMBANOVA_URL:-}
+      - HF_MODEL=${HF_MODEL:-}
+      - HF_URL=${HF_URL:-}
     volumes:
       - n8n_data:/home/node/.n8n
     networks:
@@ -51,6 +71,7 @@ services:
       - IP_HASH_SALT=${IP_HASH_SALT}
       - GATEWAY_DEADLINE_MS=${GATEWAY_DEADLINE_MS:-}
       - CORS_ALLOW_ORIGINS=${CORS_ALLOW_ORIGINS:-*}
+      - MAX_INPUT_CHARS=${MAX_INPUT_CHARS:-}
       - GROQ_API_KEY=${GROQ_API_KEY}
       - CEREBRAS_API_KEY=${CEREBRAS_API_KEY}
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY}
@@ -60,6 +81,25 @@ services:
       - GITHUB_TOKEN=${GITHUB_TOKEN}
       - SAMBANOVA_API_KEY=${SAMBANOVA_API_KEY}
       - HF_API_KEY=${HF_API_KEY}
+      # Optional per-provider model / URL overrides (empty = the built-in default). Keep both gateways identical.
+      - GROQ_MODEL=${GROQ_MODEL:-}
+      - GROQ_URL=${GROQ_URL:-}
+      - CEREBRAS_MODEL=${CEREBRAS_MODEL:-}
+      - CEREBRAS_URL=${CEREBRAS_URL:-}
+      - OPENROUTER_MODEL=${OPENROUTER_MODEL:-}
+      - OPENROUTER_URL=${OPENROUTER_URL:-}
+      - GEMINI_MODEL=${GEMINI_MODEL:-}
+      - GEMINI_URL=${GEMINI_URL:-}
+      - MISTRAL_MODEL=${MISTRAL_MODEL:-}
+      - MISTRAL_URL=${MISTRAL_URL:-}
+      - COHERE_MODEL=${COHERE_MODEL:-}
+      - COHERE_URL=${COHERE_URL:-}
+      - GITHUB_MODEL=${GITHUB_MODEL:-}
+      - GITHUB_URL=${GITHUB_URL:-}
+      - SAMBANOVA_MODEL=${SAMBANOVA_MODEL:-}
+      - SAMBANOVA_URL=${SAMBANOVA_URL:-}
+      - HF_MODEL=${HF_MODEL:-}
+      - HF_URL=${HF_URL:-}
     networks:
       - internal
 

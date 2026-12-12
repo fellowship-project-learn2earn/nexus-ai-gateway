@@ -1,5 +1,10 @@
 # HTTP API
 
+This page documents the **legacy API** (`/webhook/baalebos-ai`, `-signup`, `-health`), served by the n8n
+workflows today and by the gateway service from cut-over stage B ([CUTOVER.md](CUTOVER.md)); both behave the same.
+New integrations should use the OpenAI-compatible API (`/v1/chat/completions` with streaming, `/v1/models`),
+documented in [gateway/README.md](../gateway/README.md) and live once cut-over stage A is done.
+
 Base URL: `https://gateway.baalebo.xyz/webhook`
 
 ## POST `/baalebos-ai`
@@ -12,7 +17,7 @@ Headers: `Content-Type: application/json`, `x-api-key: <key>`
 
 | Field | Required | Notes |
 |---|---|---|
-| `message` | yes | non-empty string, at most 8,000 characters |
+| `message` | yes | non-empty string: at most 8,000 characters on n8n; at most `MAX_INPUT_CHARS` (default 200,000) on the gateway service |
 | `mode` | no | `auto` (default): try providers in order. `manual`: only `model`. `fanout`: ask all (or the ones in `models`) in parallel. `fallback`: try the providers in `models`, in that order |
 | `model` | with `manual` | a provider id, e.g. `groq-llama-3.3-70b` |
 | `models` | no | list of provider ids, for `fanout` / `fallback` |

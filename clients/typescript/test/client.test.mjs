@@ -193,7 +193,7 @@ test('/v1: routing modes, system and messages map onto the OpenAI request', asyn
   const client = new BaalebosAI({ apiUrl: LEGACY, apiKey: 'k', fetch: gw.fetch });
   await client.chat('hi');
   await client.chat('hi', { mode: 'manual', model: 'mistral-small', temperature: null });
-  await client.chat('hi', { mode: 'models', models: ['a', 'b'], system: 'be brief' });
+  await client.chat('hi', { mode: 'fallback', models: ['a', 'b'], system: 'be brief' });
   const convo = [{ role: 'user', content: 'hi' }, { role: 'assistant', content: 'hello' }, { role: 'user', content: 'again' }];
   await client.chat(undefined, { messages: convo });
   const bodies = gw.to(V1).map((c) => c.body);
@@ -224,13 +224,13 @@ test('the legacy API: one prompt, x-api-key, every routing mode', async () => {
   const gw = gateway();
   const client = new BaalebosAI({ apiUrl: LEGACY, apiKey: 'k', apiStyle: 'legacy', fetch: gw.fetch });
   assert.equal(await client.chat('hi', { mode: 'manual', model: 'mistral-small' }), 'legacy-answer');
-  await client.chat('hi', { mode: 'models', models: ['a', 'b'], temperature: null });
+  await client.chat('hi', { mode: 'fallback', models: ['a', 'b'], temperature: null });
   await client.chat('question', { system: 'instructions' });
   await client.chat(undefined, { messages: [{ role: 'user', content: 'hi' }, { role: 'assistant', content: 'yo' }, { role: 'user', content: 'again' }] });
   const calls = gw.to(LEGACY);
   assert.equal(calls[0].headers['x-api-key'], 'k');
   assert.deepEqual(calls[0].body, { message: 'hi', mode: 'manual', temperature: 0.7, model: 'mistral-small' });
-  assert.deepEqual(calls[1].body, { message: 'hi', mode: 'models', models: ['a', 'b'] });
+  assert.deepEqual(calls[1].body, { message: 'hi', mode: 'fallback', models: ['a', 'b'] });
   assert.equal(calls[2].body.message, 'instructions\n\nquestion');
   assert.equal(calls[3].body.message, 'User: hi\n\nAssistant: yo\n\nUser: again');
   assert.equal(gw.to(V1).length, 0);

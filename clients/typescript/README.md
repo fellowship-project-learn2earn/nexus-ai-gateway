@@ -68,7 +68,7 @@ await client.chat(undefined, {
 
 // routing modes
 await client.chat("hi", { mode: "manual", model: "mistral-small" });       // exactly this model
-await client.chat("hi", { mode: "models", models: ["groq-llama", "mistral-small"] }); // this fallback order
+await client.chat("hi", { mode: "fallback", models: ["groq-llama", "mistral-small"] }); // this fallback order
 await client.chatRaw("hi", { mode: "fanout" });                            // every provider answers (legacy API)
 
 // the full answer: text, usedModel, provider, routingSummary, usage; on /v1 also the OpenAI object

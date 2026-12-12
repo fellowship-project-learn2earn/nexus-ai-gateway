@@ -1,6 +1,40 @@
 # Changelog
 
+## Gateway service 0.2.1 - Unreleased
+
+### Fixed
+- `GET /v1/models` counted as a request against the key's daily quota, because it checked the key with the quota
+  statement. OpenAI clients list models on start-up, so each start used up quota. It now checks the key with a new
+  read-only `sql/check_key.sql` (one index lookup, nothing written or locked):
+  - a missing or unknown key is still a 401;
+  - a database outage is a 503;
+  - a key over its daily limit can still list models; only chat is refused.
+- `nexus-gateway-smoke` now uses three requests of a key's quota, not four.
+
+### Added
+- The gateway starts while its database is down (the connection pool opens lazily), instead of failing to boot. The
+  master key keeps working and keyed requests get a `503` until the database is back.
+- Admin `/health` (master key) reports `"database"`: `ok`, `unreachable`, `schema_outdated` (the gateway was
+  deployed before `sql/schema.sql` was run) or `not_configured`. The same is logged at start-up, so a missed schema
+  upgrade is named rather than showing up only as `503`s.
+
+### Deployment
+- `docker-compose.yml`:
+  - sets `N8N_WEBHOOK_URL`, which replaces `WEBHOOK_URL` (deprecated since n8n 2.35); `WEBHOOK_URL` is kept for
+    older images;
+  - passes the optional `<PREFIX>_MODEL` / `<PREFIX>_URL` overrides, `MAX_INPUT_CHARS`, and (to n8n as well)
+    `GATEWAY_DEADLINE_MS`, so both gateways read the same `.env` values;
+  - drops the obsolete top-level `version` key.
+- `.env.example` lists the optional overrides.
+- `docs/CUTOVER.md` is now the single ordered production runbook: database upgrade, workflow refresh, gateway
+  deployment, cut-over stages, plaintext-key scrub, retiring n8n (dropping `idx_api_keys_public_usage`) and
+  publishing the SDKs. `docs/API.md` points to the `/v1` API and states the gateway's input limit.
+
 ## TypeScript SDK (@baalebos/ai) 1.2.0 - Unreleased
+
+### Fixed (before first publish)
+- The ordered-fallback routing mode is `'fallback'`, as in the HTTP API and the Python SDK. The SDK had named it
+  `'models'`, which the legacy API treats as an unknown mode (`auto`), so the fallback order was ignored there.
 
 ### Added
 - Parity with the Python SDK 1.2:
@@ -9,7 +43,7 @@
   - **Protocols:** the OpenAI-compatible `/v1` API, with automatic fallback to the legacy API (`apiStyle`,
     `BAALEBOS_API_STYLE`).
   - **Methods:** `stream()`, `system` and `messages`; `chatRaw()`, `chatJson()` and `status()` / `checkStatus()`.
-  - **Routing:** all four routing modes (`auto`, `manual` + `model`, `models`, `fanout`).
+  - **Routing:** all four routing modes (`auto`, `manual` + `model`, `fallback` + `models`, `fanout`).
   - **Retries:** 502/503/504 and connection failures, never after a timeout; `timeoutMs` and `AbortSignal`
     cancellation.
   - **Errors:** the Python SDK's error types (`BaalebosAuthError`, `BaalebosRateLimitError`, `BaalebosRequestError`,

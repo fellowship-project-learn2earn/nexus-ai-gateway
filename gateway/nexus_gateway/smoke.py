@@ -11,8 +11,8 @@ Stages (see docs/CUTOVER.md):
 
 The gateway stamps every response with `x-baalebos-gateway`; n8n does not. That header is how each path's
 backend is told apart. Chat checks need a key (BAALEBOS_SMOKE_KEY, --key, or --signup); without one, only the
-unauthenticated checks run. With a key, four requests count against its daily quota (legacy chat, /v1/models,
-/v1 chat and /v1 stream; the bad-key probes count nothing). The master key has no quota.
+unauthenticated checks run. With a key, three requests count against its daily quota (legacy chat, /v1 chat and
+/v1 stream; /v1/models and the bad-key probes count nothing). The master key has no quota.
 """
 from __future__ import annotations
 

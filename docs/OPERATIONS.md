@@ -1,7 +1,8 @@
 # Operations runbook
 
-> Traffic is moving from these n8n workflows to the gateway service in `gateway/`. The staged plan, checks and
-> rollback are in [CUTOVER.md](CUTOVER.md). Until stage B is complete, this runbook still describes production.
+> Traffic is moving from these n8n workflows to the gateway service in `gateway/`. **[CUTOVER.md](CUTOVER.md) is the
+> ordered production runbook**: it sequences the database upgrade, the workflow refresh, the traffic stages and
+> the clean-up described here. Until stage B is complete, this page still describes production.
 
 The gateway is three n8n workflows plus one Postgres table. **This repository is the source of truth**: the
 workflow JSON in `n8n/` is generated from tested sources (`python3 n8n/build_workflows.py`), so losing an n8n
@@ -110,7 +111,8 @@ VALUES ('blb_' || substr(md5(random()::text), 1, 8) || '_' || replace(gen_random
 RETURNING api_key;   -- copy it now: after the scrub this returns NULL, so generate the key client-side instead
 ```
 
-**Hashed keys: rollout.** Keys are looked up by `sha256(key)`. New keys (`blb_<8 hex>_<64 hex>`) are stored only as
+**Hashed keys: rollout.** [CUTOVER.md](CUTOVER.md) places these steps in the overall rollout (steps 1 to 3 and
+6); this section explains each of them. Keys are looked up by `sha256(key)`. New keys (`blb_<8 hex>_<64 hex>`) are stored only as
 that hash plus a display prefix, and keys issued earlier keep working because their hashes are backfilled. Every
 step below leaves service running:
 
@@ -162,7 +164,9 @@ Check that date first, and keep backups somewhere other than the platform you ar
 **Rebuild from scratch.** Follow *First deployment*. Users' saved keys don't need re-issuing: on the first 401 the SDK
 registers a new key by itself. Holders of the master key are unaffected.
 
-**Database down.** The master key keeps working. Other callers get `503 service_unavailable`, which the SDK retries.
+**Database down.** The master key keeps working. Other callers get a `503`, which the SDK retries. The gateway
+starts even while the database is unreachable, and its admin `/health` (master key) reports `"database"` as
+`ok`, `unreachable` or `schema_outdated` (run `sql/schema.sql`); it logs the same at start-up.
 
 ## Capacity and known limits
 

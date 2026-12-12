@@ -21,12 +21,15 @@ Priorities:
 ## Phase 1: gateway foundations
 
 ### P1: hashed API keys
-- Store `sha256(api_key)` instead of the raw token, and issue keys as `blb_<8-hex prefix>_<secret>`. The prefix is
-  for display and lookup only.
-- Migration: add `api_key_hash`, backfill it from existing rows, and switch `check_key_and_quota.sql` to look up by
-  hash. Drop the plaintext column one release later.
-- **Accept:** `tests/node/sql.test.mjs` proves an old plaintext key still works after the backfill, and that a
+- [x] Store `sha256(api_key)` instead of the raw token, and issue keys as `blb_<8-hex prefix>_<secret>`. The prefix is
+  for display only; lookups go through the unique hash index.
+- [x] Migration: `api_key_hash` is added and backfilled, `check_key_and_quota.sql` looks up by hash, and a trigger
+  hashes plaintext written by older code. `sql/scrub_plaintext_keys.sql` removes the remaining plaintext once every
+  reader is updated (rollout: [OPERATIONS.md](OPERATIONS.md), *Hashed keys: rollout*).
+- [x] **Accept:** `tests/node/sql.test.mjs` proves an old plaintext key still works after the backfill, and that a
   newly minted key is never stored in plaintext.
+- [ ] Run the rollout in production, including the scrub.
+- [ ] Drop the empty `api_key` column after cut-over stage C, when no older reader can remain.
 
 ### P1: hot-path counters out of the table scan
 - Move per-key RPM/RPD counters and the public daily cap to Redis/Valkey: `INCR` plus `EXPIRE` at 00:00 UTC.

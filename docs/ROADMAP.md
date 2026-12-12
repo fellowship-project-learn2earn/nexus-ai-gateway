@@ -86,12 +86,15 @@ Slice 1 shipped in `gateway/`; see [gateway/README.md](../gateway/README.md).
 - [ ] Optional latency-aware ordering in `auto` mode.
 
 ### P1: TypeScript SDK parity
-- Bring `clients/typescript` up to 1.1.x:
-  - auto-signup, and re-registration after a 401;
+- [x] Bring `clients/typescript` up to the Python SDK, 1.2 rather than 1.1.x, so it also speaks `/v1` (`@baalebos/ai` 1.2.0):
+  - auto-signup, sharing the Python SDK's saved key in Node.js, and re-registration after a 401;
   - retries;
   - `chatRaw`, `chatJson` and `status`;
-  - all four routing modes.
-- Add a CI job that runs `tsc --noEmit` and the Node tests.
+  - all four routing modes;
+  - `/v1` with automatic fallback, `stream()`, and `system`/`messages`.
+- [x] A CI job (Node 18 and 22) runs `tsc --noEmit` and the unit tests, and the gateway job drives the SDK against
+  a live gateway (`gateway/tests/test_typescript_sdk.py`).
+- [ ] Publish `@baalebos/ai` to npm.
 
 ## Phase 2: `ai` as an everyday CLI
 

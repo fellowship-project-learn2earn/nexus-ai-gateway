@@ -1,5 +1,26 @@
 # Changelog
 
+## TypeScript SDK (@baalebos/ai) 1.2.0 - Unreleased
+
+### Added
+- Parity with the Python SDK 1.2:
+  - **Keys:** no key to set up. One is registered on first use and saved in Node.js to the same
+    `credentials.json` the Python SDK uses; it is registered afresh if the gateway stops recognising it.
+  - **Protocols:** the OpenAI-compatible `/v1` API, with automatic fallback to the legacy API (`apiStyle`,
+    `BAALEBOS_API_STYLE`).
+  - **Methods:** `stream()`, `system` and `messages`; `chatRaw()`, `chatJson()` and `status()` / `checkStatus()`.
+  - **Routing:** all four routing modes (`auto`, `manual` + `model`, `models`, `fanout`).
+  - **Retries:** 502/503/504 and connection failures, never after a timeout; `timeoutMs` and `AbortSignal`
+    cancellation.
+  - **Errors:** the Python SDK's error types (`BaalebosAuthError`, `BaalebosRateLimitError`, `BaalebosRequestError`,
+    `BaalebosUnavailableError`, `BaalebosConnectionError`, `BaalebosStructuredOutputError`), all under
+    `BaalebosError`.
+- CI runs the SDK's typecheck and tests on Node 18 and 22, and drives it against a live gateway.
+
+### Changed
+- The constructor no longer throws when no URL or key is configured. It uses the public gateway and registers a
+  key instead. 1.0 code (`chat(prompt, { mode, temperature })`, `.status` on errors) keeps working.
+
 ## Quota counters off the hot path - Unreleased
 
 ### Changed

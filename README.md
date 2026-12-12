@@ -72,8 +72,10 @@ No gateway can guarantee that every fallback provider obeys "return only JSON", 
 instructions as a system message, extracts the JSON object leniently (bare, in a code fence, or buried in chatter),
 and asks again if it still can't parse it. `AsyncBaalebosAI` has the same method.
 
-**Plain HTTP** (any language): see [docs/API.md](docs/API.md). A TypeScript client lives in
-[`clients/typescript`](clients/typescript).
+**TypeScript/JavaScript**: [`clients/typescript`](clients/typescript) has the same features in Node.js 18+ and
+browsers: key registration (shared with the Python SDK), streaming, `chatJson` and the same error types.
+
+**Plain HTTP** (any language): see [docs/API.md](docs/API.md).
 
 ## Authentication
 

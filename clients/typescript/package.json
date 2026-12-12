@@ -1,7 +1,7 @@
 {
   "name": "@baalebos/ai",
-  "version": "1.0.0",
-  "description": "Official TypeScript/JavaScript client for the Baalebos AI Gateway. Works in Node.js and browsers.",
+  "version": "1.2.0",
+  "description": "TypeScript/JavaScript client for the Baalebos AI gateway: chat, streaming, structured output, automatic key registration. Works in Node.js 18+ and browsers.",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "type": "commonjs",
@@ -17,6 +17,8 @@
   "homepage": "https://github.com/fellowship-project-learn2earn/nexus-ai-gateway#readme",
   "scripts": {
     "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "tsc && node --test test/client.test.mjs",
     "prepublishOnly": "npm run build"
   },
   "engines": {
@@ -27,9 +29,16 @@
     "@types/node": "^20.0.0"
   },
   "files": [
-    "dist"
+    "dist",
+    "README.md"
   ],
-  "keywords": ["baalebos", "ai", "sdk", "gateway", "llm"],
+  "keywords": [
+    "baalebos",
+    "ai",
+    "sdk",
+    "gateway",
+    "llm"
+  ],
   "publishConfig": {
     "access": "public"
   }

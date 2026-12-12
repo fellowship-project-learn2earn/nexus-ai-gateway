@@ -35,6 +35,31 @@ services:
     networks:
       - internal
 
+  # OpenAI-compatible gateway (POST /v1/chat/completions, streaming). Runs alongside the n8n workflows and
+  # shares their api_keys table; route a Cloudflare Tunnel hostname (e.g. api.<domain>) to http://gateway:8080.
+  gateway:
+    build:
+      context: .
+      dockerfile: gateway/Dockerfile
+    restart: unless-stopped
+    environment:
+      - GATEWAY_API_KEY=${GATEWAY_API_KEY}
+      - DATABASE_URL=${DATABASE_URL}
+      - PUBLIC_DAILY_CAP=${PUBLIC_DAILY_CAP:-5000}
+      - SIGNUPS_PER_IP_PER_DAY=${SIGNUPS_PER_IP_PER_DAY:-10}
+      - IP_HASH_SALT=${IP_HASH_SALT}
+      - GROQ_API_KEY=${GROQ_API_KEY}
+      - CEREBRAS_API_KEY=${CEREBRAS_API_KEY}
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY}
+      - GOOGLE_API_KEY=${GOOGLE_API_KEY}
+      - MISTRAL_API_KEY=${MISTRAL_API_KEY}
+      - COHERE_API_KEY=${COHERE_API_KEY}
+      - GITHUB_TOKEN=${GITHUB_TOKEN}
+      - SAMBANOVA_API_KEY=${SAMBANOVA_API_KEY}
+      - HF_API_KEY=${HF_API_KEY}
+    networks:
+      - internal
+
   cloudflared:
     image: cloudflare/cloudflared:latest
     restart: unless-stopped
@@ -45,6 +70,7 @@ services:
       - internal
     depends_on:
       - n8n
+      - gateway
 
 volumes:
   n8n_data:

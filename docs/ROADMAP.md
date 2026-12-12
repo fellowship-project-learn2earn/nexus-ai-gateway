@@ -37,26 +37,34 @@ Priorities:
   `api_keys`.
 
 ### P1: OpenAI-compatible gateway service (replaces the n8n hot path)
-- New service under `gateway/`. Recommended stack: Python FastAPI with `httpx`; LiteLLM is a reasonable base for the
-  provider adapters.
-- Endpoints:
-  - `POST /v1/chat/completions`, with `messages[]`, `stream` (SSE), `tools` / `tool_choice`, `response_format`,
-    `temperature` and `max_tokens`;
-  - `GET /v1/models`;
-  - the existing `/baalebos-ai` contract, kept as a compatibility shim so SDK 1.x keeps working.
-- Message budget per provider context window, replacing the flat 8,000-character cap.
-- n8n stays for asynchronous jobs: alerts, daily reports and webhooks.
-- **Accept:**
-  - The official `openai` Python SDK and one editor/agent client (Aider or Continue) work against it unmodified.
-  - Contract tests run against mocked providers for every adapter.
+Slice 1 shipped in `gateway/`; see [gateway/README.md](../gateway/README.md).
+- [x] `POST /v1/chat/completions`:
+  - `messages[]`, SSE `stream`, `tools` / `tool_choice` and `response_format`;
+  - failover until the first streamed chunk.
+- [x] `GET /v1/models` and `GET /health`.
+- [x] All 9 providers:
+  - 7 OpenAI-style providers are proxied natively, with real streaming;
+  - Gemini and Cohere are translated, with emulated streaming.
+- [x] Auth and quotas reuse `sql/check_key_and_quota.sql`, so keys and counters are shared with n8n. The master key
+  is compared in constant time.
+- [x] A circuit breaker that honours 429 `Retry-After`, plus 5xx/timeout thresholds and EWMA latency, exposed on
+  `/health`.
+- [x] Accept: the official `openai` SDK works unmodified (`gateway/tests/test_openai_sdk.py`), and contract tests run
+  against mocked providers.
+- [x] Native streaming for Gemini (`streamGenerateContent`) and Cohere (v2 stream events).
+- [x] Tool-call translation for Gemini and Cohere, both ways, streamed included.
+- [x] Per-provider context-window budgets: requests that are too large skip small-window providers.
+- [x] The `/baalebos-ai` API (chat, signup and health, also under `/webhook/`) served unchanged. SDK 1.x is tested
+  against it end to end.
+- [ ] Switch over: route the public hostname to this service, then retire the n8n request workflows.
+- [ ] Move the SDK and CLI to `/v1` (streaming, `messages[]`). This is the Phase 2 CLI work.
+- [ ] Accept: Aider or Continue run against it unmodified, verified against a staging deployment.
 
 ### P1: health-aware routing
-- Track a rolling EWMA of latency and the error rate for each provider.
-- On a 429, honour `Retry-After` and open a circuit breaker for that provider (60 s by default).
-- Tag each provider with its capabilities (`supports_tools`, `supports_json`, `context_window`, `speed_tier`), and
-  route only to providers that can serve the request.
-- **Accept:** a test shows that a provider answering 429 is skipped on the next request and retried after its
-  cooldown.
+- [x] Circuit breaking on 429 with `Retry-After`, on 401/403, and on repeated 5xx errors or timeouts. EWMA latency
+  is tracked. All of this ships in the gateway service above.
+- [ ] Shared breaker state across replicas (Redis).
+- [ ] Optional latency-aware ordering in `auto` mode.
 
 ### P1: TypeScript SDK parity
 - Bring `clients/typescript` up to 1.1.x:

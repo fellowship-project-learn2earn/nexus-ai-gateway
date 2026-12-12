@@ -135,6 +135,19 @@ Read this before building on it.
   credentials or personal data. Messages that look sensitive are flagged in the response.
 - The gateway is configured not to store successful requests. Failed requests may be logged for debugging.
 
+## OpenAI-compatible API (preview)
+
+`gateway/` is a new gateway service that speaks the OpenAI API: `POST /v1/chat/completions` (with streaming, tools
+and JSON mode) and `GET /v1/models`. Point any OpenAI client at it:
+
+```python
+from openai import OpenAI
+client = OpenAI(base_url="https://<your-gateway>/v1", api_key="<your Baalebos key>")
+client.chat.completions.create(model="auto", messages=[{"role": "user", "content": "hi"}], stream=True)
+```
+
+It shares keys and quotas with the n8n gateway. See [gateway/README.md](gateway/README.md).
+
 ## Self-hosting
 
 The gateway is a set of n8n workflows plus a Postgres table. Everything needed to run your own is in

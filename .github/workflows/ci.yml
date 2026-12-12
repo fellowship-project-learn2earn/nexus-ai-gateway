@@ -3,8 +3,8 @@ name: CI
 on:
   push:
     branches: [main]
+  # Every PR, including PRs stacked on another feature branch.
   pull_request:
-    branches: [main]
 
 permissions:
   contents: read
@@ -47,15 +47,46 @@ jobs:
       - run: npm install --prefix tests/node
       - run: npm test --prefix tests/node
 
+  gateway:
+    name: gateway service
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip
+      # The root SDK too: gateway/tests/test_legacy.py drives SDK 1.x against a live gateway.
+      - run: pip install -e . -e "gateway[dev]"
+      - name: Lint
+        run: ruff check gateway
+      - name: Tests (incl. real Postgres)
+        working-directory: gateway
+        run: pytest -q -rs
+      - name: Docker image builds
+        run: docker build -f gateway/Dockerfile -t nexus-gateway:ci .
+
   # Single gate. Named "build" because the previous workflow's job had that name, so a branch-protection
   # rule requiring it keeps working. `always()` makes a failed dependency fail this job instead of skipping it.
   build:
     name: build
-    needs: [python, node]
+    needs: [python, node, gateway]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Require every job to have passed
         run: |
-          echo "python: ${{ needs.python.result }}  node: ${{ needs.node.result }}"
-          test "${{ needs.python.result }}" = "success" && test "${{ needs.node.result }}" = "success"
+          echo "python: ${{ needs.python.result }}  node: ${{ needs.node.result }}  gateway: ${{ needs.gateway.result }}"
+          test "${{ needs.python.result }}" = "success" && test "${{ needs.node.result }}" = "success" \
+            && test "${{ needs.gateway.result }}" = "success"

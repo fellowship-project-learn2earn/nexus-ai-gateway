@@ -47,6 +47,29 @@ jobs:
       - run: npm install --prefix tests/node
       - run: npm test --prefix tests/node
 
+  typescript:
+    name: typescript sdk (node ${{ matrix.node-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ["18", "22"]
+    defaults:
+      run:
+        working-directory: clients/typescript
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+      - run: npm install --no-audit --no-fund
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Build and test
+        run: npm test
+      - name: Package contents
+        run: npm pack --dry-run
+
   gateway:
     name: gateway service
     runs-on: ubuntu-24.04
@@ -69,6 +92,13 @@ jobs:
       - run: python -m pip install --upgrade pip
       # The root SDK too: gateway/tests/test_legacy.py drives SDK 1.x against a live gateway.
       - run: pip install -e . -e "gateway[dev]"
+      # The TypeScript SDK too: gateway/tests/test_typescript_sdk.py drives it against a live gateway.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build the TypeScript SDK
+        working-directory: clients/typescript
+        run: npm install --no-audit --no-fund && npm run build
       - name: Lint
         run: ruff check gateway
       - name: Tests (incl. real Postgres)
@@ -81,12 +111,13 @@ jobs:
   # rule requiring it keeps working. `always()` makes a failed dependency fail this job instead of skipping it.
   build:
     name: build
-    needs: [python, node, gateway]
+    needs: [python, node, typescript, gateway]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Require every job to have passed
         run: |
-          echo "python: ${{ needs.python.result }}  node: ${{ needs.node.result }}  gateway: ${{ needs.gateway.result }}"
+          echo "python: ${{ needs.python.result }}  node: ${{ needs.node.result }}" \
+               "typescript: ${{ needs.typescript.result }}  gateway: ${{ needs.gateway.result }}"
           test "${{ needs.python.result }}" = "success" && test "${{ needs.node.result }}" = "success" \
-            && test "${{ needs.gateway.result }}" = "success"
+            && test "${{ needs.typescript.result }}" = "success" && test "${{ needs.gateway.result }}" = "success"

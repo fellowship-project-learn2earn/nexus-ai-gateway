@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nexus-gateway"
-version = "0.1.0"
+version = "0.2.0"
 description = "OpenAI-compatible multi-provider LLM gateway for Baalebos AI: streaming, failover, per-key quotas"
 requires-python = ">=3.11"
 license = "MIT"
@@ -20,6 +20,7 @@ dev = ["pytest>=8", "pytest-asyncio>=0.23", "openai>=1.40", "ruff"]
 
 [project.scripts]
 nexus-gateway = "nexus_gateway.__main__:main"
+nexus-gateway-smoke = "nexus_gateway.smoke:main"
 
 [tool.setuptools.packages.find]
 include = ["nexus_gateway*"]

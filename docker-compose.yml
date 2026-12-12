@@ -35,8 +35,9 @@ services:
     networks:
       - internal
 
-  # OpenAI-compatible gateway (POST /v1/chat/completions, streaming). Runs alongside the n8n workflows and
-  # shares their api_keys table; route a Cloudflare Tunnel hostname (e.g. api.<domain>) to http://gateway:8080.
+  # OpenAI-compatible gateway (POST /v1/chat/completions, streaming), which also serves the n8n workflows' API.
+  # Runs alongside n8n and shares its api_keys table. Moving public traffic to it is a Cloudflare Tunnel routing
+  # change, done in stages: see docs/CUTOVER.md.
   gateway:
     build:
       context: .
@@ -48,6 +49,8 @@ services:
       - PUBLIC_DAILY_CAP=${PUBLIC_DAILY_CAP:-5000}
       - SIGNUPS_PER_IP_PER_DAY=${SIGNUPS_PER_IP_PER_DAY:-10}
       - IP_HASH_SALT=${IP_HASH_SALT}
+      - GATEWAY_DEADLINE_MS=${GATEWAY_DEADLINE_MS:-}
+      - CORS_ALLOW_ORIGINS=${CORS_ALLOW_ORIGINS:-*}
       - GROQ_API_KEY=${GROQ_API_KEY}
       - CEREBRAS_API_KEY=${CEREBRAS_API_KEY}
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY}
@@ -69,8 +72,10 @@ services:
     networks:
       - internal
     depends_on:
-      - n8n
-      - gateway
+      n8n:
+        condition: service_started
+      gateway:
+        condition: service_healthy  # the image's HEALTHCHECK polls /health
 
 volumes:
   n8n_data:

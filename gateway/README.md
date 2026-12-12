@@ -1,6 +1,6 @@
 # Baalebos AI Gateway (OpenAI-compatible)
 
-This is the gateway service that will replace the n8n request path. It speaks the OpenAI Chat Completions API in
+This is the gateway service that replaces the n8n request path (moving traffic over: [docs/CUTOVER.md](../docs/CUTOVER.md)). It speaks the OpenAI Chat Completions API in
 front of the same nine free-tier providers, so existing OpenAI clients work without an adapter: the OpenAI SDKs,
 LangChain, Aider, Continue and `curl`.
 
@@ -59,6 +59,8 @@ tool is offered.
   (`streamGenerateContent`) and Cohere (v2 stream events) are translated chunk by chunk, tool-call deltas included.
 - The gateway fails over until the first chunk has been sent. If a provider fails after that, the stream ends with
   an `error` event and then `[DONE]`. The gateway never restarts on another model partway through an answer.
+- A provider stream that stops with neither a finish reason nor `[DONE]` counts as a failure too, so a truncated
+  answer is never passed on as a complete one.
 
 ### Gateway extras
 Every response says which provider answered:
@@ -66,6 +68,10 @@ Every response says which provider answered:
 - an `x_baalebos` field in the body (`provider` and the `routing` path), which OpenAI SDKs ignore.
 
 When the master key sends `"debug": true`, `routing` also includes each provider's error.
+
+Every response, errors and streams included, also carries `x-baalebos-gateway: nexus-gateway/<version>`. n8n sends
+no such header, so during the cut-over it shows which backend served a path. CORS is open to every origin by
+default, as n8n's webhooks are (`CORS_ALLOW_ORIGINS`).
 
 ### Errors
 Errors use OpenAI's format, `{"error": {"message", "type", "code", "param"}}`, so the SDKs raise their usual
@@ -108,7 +114,8 @@ A request counts once against quota, however many providers it fails over betwee
 | `<PREFIX>_MODEL`, `<PREFIX>_URL`, `<PREFIX>_CONTEXT_TOKENS`, `<PREFIX>_SUPPORTS_TOOLS`, `<PREFIX>_SUPPORTS_JSON` | built in | Per-provider overrides. The prefixes are `GROQ`, `CEREBRAS`, `OPENROUTER`, `GEMINI`, `MISTRAL`, `COHERE`, `GITHUB`, `SAMBANOVA` and `HF` |
 | `MAX_INPUT_CHARS` | `200000` | Total characters across all messages |
 | `MAX_BODY_BYTES` | `2000000` | |
-| `PROVIDER_TIMEOUT_S`, `GATEWAY_DEADLINE_S` | `30`, `60` | |
+| `PROVIDER_TIMEOUT_S`, `GATEWAY_DEADLINE_S` | `30`, `60` | `GATEWAY_DEADLINE_MS`, n8n's name for the deadline, is accepted when `GATEWAY_DEADLINE_S` is unset |
+| `CORS_ALLOW_ORIGINS` | `*` | Comma-separated origins allowed to call from a browser. Empty disables CORS |
 | `PROVIDER_COOLDOWN_S`, `PROVIDER_FAILURE_THRESHOLD`, `PROVIDER_FAILURE_COOLDOWN_S` | `60`, `3`, `30` | |
 | `HOST`, `PORT`, `LOG_LEVEL` | `0.0.0.0`, `8080`, `info` | |
 
@@ -129,8 +136,15 @@ docker compose up -d --build gateway
 pip install ./gateway && GATEWAY_API_KEY=... GROQ_API_KEY=... nexus-gateway
 ```
 
-Then point a Cloudflare Tunnel public hostname (for example `api.<domain>`) at `http://gateway:8080`, and run
-`sql/schema.sql` against the database if you haven't already.
+Then run `sql/schema.sql` against the database if you haven't already, and route traffic to `http://gateway:8080`
+by following [docs/CUTOVER.md](../docs/CUTOVER.md).
+
+Check a deployment end to end, and which backend serves each path, with the smoke test. It is also installed in the
+image:
+
+```bash
+BAALEBOS_SMOKE_KEY=... nexus-gateway-smoke https://api-staging.example --stage b
+```
 
 ## Develop
 

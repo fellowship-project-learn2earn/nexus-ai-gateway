@@ -59,10 +59,19 @@ Slice 1 shipped in `gateway/`; see [gateway/README.md](../gateway/README.md).
 - [x] Per-provider context-window budgets: requests that are too large skip small-window providers.
 - [x] The `/baalebos-ai` API (chat, signup and health, also under `/webhook/`) served unchanged. SDK 1.x is tested
   against it end to end.
-- [ ] Switch over: route the public hostname to this service, then retire the n8n request workflows.
+- Switch over: route the public hostname to this service, then retire the n8n request workflows
+  ([CUTOVER.md](CUTOVER.md)).
+  - [x] Prepared: a staged runbook with rollback, the `nexus-gateway-smoke` stage checks, the
+    `x-baalebos-gateway` backend marker, and n8n parity (CORS, `GATEWAY_DEADLINE_MS`).
+  - [ ] Stage 0: staging hostname, smoke test, and client acceptance.
+  - [ ] Stage A: `/v1` and `/health` served by the gateway.
+  - [ ] Stage B: the legacy API served by the gateway.
+  - [ ] Stage C: n8n request workflows retired and removed from the repository.
 - [x] Move the SDK and CLI to `/v1` (streaming, `messages[]`, system role), with automatic fallback to the legacy
   API where `/v1` is not deployed yet.
-- [ ] Accept: Aider or Continue run against it unmodified, verified against a staging deployment.
+- [ ] Accept: Aider or Continue run against it unmodified, verified against a staging deployment (cut-over stage 0).
+- [ ] `GET /v1/models` checks the key through the quota query, so listing models counts as a request. Check keys
+  without counting for it.
 
 ### P1: health-aware routing
 - [x] Circuit breaking on 429 with `Retry-After`, on 401/403, and on repeated 5xx errors or timeouts. EWMA latency

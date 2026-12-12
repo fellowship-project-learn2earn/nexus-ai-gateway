@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Mapping, Optional
+from typing import Mapping, Optional, Tuple
 
 DEFAULT_SQL_DIR = Path(__file__).resolve().parents[2] / "sql"
 
@@ -39,6 +39,7 @@ class Settings:
     failure_cooldown_s: float
     signups_per_ip_per_day: int
     ip_hash_salt: str = field(repr=False)
+    cors_allow_origins: Tuple[str, ...] = ("*",)
 
     @classmethod
     def from_env(cls, env: Optional[Mapping[str, str]] = None) -> "Settings":
@@ -50,7 +51,7 @@ class Settings:
             sql_dir=Path(env.get("SQL_DIR") or DEFAULT_SQL_DIR),
             public_daily_cap=int(_num(env, "PUBLIC_DAILY_CAP", 5000)),
             provider_timeout_s=_num(env, "PROVIDER_TIMEOUT_S", 30),
-            deadline_s=_num(env, "GATEWAY_DEADLINE_S", 60),
+            deadline_s=_deadline_s(env),
             # The n8n gateway capped a single prompt at 8,000 characters. Conversations, files and tool
             # output need far more; the provider's own context limit is the real ceiling.
             max_input_chars=int(_num(env, "MAX_INPUT_CHARS", 200_000)),
@@ -61,4 +62,21 @@ class Settings:
             signups_per_ip_per_day=int(_num(env, "SIGNUPS_PER_IP_PER_DAY", 10)),
             # Same default as the n8n signup workflow, so both gateways hash an IP into the same bucket.
             ip_hash_salt=env.get("IP_HASH_SALT") or "baalebos",
+            cors_allow_origins=_origins(env.get("CORS_ALLOW_ORIGINS")),
         )
+
+
+def _deadline_s(env: Mapping[str, str]) -> float:
+    """GATEWAY_DEADLINE_S, or the n8n gateway's GATEWAY_DEADLINE_MS, so an existing .env carries over."""
+    if (env.get("GATEWAY_DEADLINE_S") or "").strip():
+        return _num(env, "GATEWAY_DEADLINE_S", 60)
+    if (env.get("GATEWAY_DEADLINE_MS") or "").strip():
+        return _num(env, "GATEWAY_DEADLINE_MS", 60_000) / 1000
+    return 60.0
+
+
+def _origins(raw: Optional[str]) -> Tuple[str, ...]:
+    """CORS_ALLOW_ORIGINS: comma-separated origins, "*" (the default, as n8n's webhooks allow) or "" for none."""
+    if raw is None:
+        return ("*",)
+    return tuple(o.strip() for o in raw.split(",") if o.strip())

@@ -77,6 +77,20 @@ async def test_scrub_removes_plaintext_and_every_key_keeps_working(pool):
     assert await store.check("admin-added") == (True, True)
 
 
+async def test_key_check_without_counting(pool):
+    store = PostgresQuotaStore(pool, DEFAULT_SQL_DIR, public_daily_cap=1000)
+    before = await pool.fetchrow("SELECT daily_request_count, total_request_count FROM api_keys WHERE api_key_hash=$1",
+                                 sha("k-a"))
+    assert await store.known("k-a") is True
+    assert await store.known("nope") is False
+    assert await store.known("x' OR '1'='1") is False
+    assert await store.known(sha("k-a")) is False  # the stored hash is not a key
+    after = await pool.fetchrow("SELECT daily_request_count, total_request_count FROM api_keys WHERE api_key_hash=$1",
+                                sha("k-a"))
+    assert tuple(after) == tuple(before)
+    assert await counters(pool) == (0, 0)
+
+
 async def test_end_to_end_through_the_app(pool, upstream):
     """The real app, with a database key, a real asyncpg pool and DATABASE_URL wiring."""
     import httpx
@@ -92,6 +106,11 @@ async def test_end_to_end_through_the_app(pool, upstream):
             ok = [(await c.post("/v1/chat/completions", json=body, headers={"Authorization": "Bearer k-a"})).status_code
                   for _ in range(3)]
             assert ok == [200, 200, 429]
+            # listing models still works for that key, and counts nothing
+            assert (await c.get("/v1/models", headers={"Authorization": "Bearer k-a"})).status_code == 200
+            assert (await c.get("/v1/models", headers={"Authorization": "Bearer k-b"})).status_code == 200
+            assert await pool.fetchval("SELECT daily_request_count FROM api_keys WHERE api_key_hash=$1",
+                                       sha("k-b")) == 0
 
 
 # ---- the global-cap counter (public_usage) under load ------------------------------------------------------------

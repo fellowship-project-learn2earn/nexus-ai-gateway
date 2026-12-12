@@ -1,7 +1,8 @@
 """HTTP surface: OpenAI-compatible endpoints plus a health check.
 
 POST /v1/chat/completions   chat, with SSE streaming (`stream: true`), tools and JSON mode
-GET  /v1/models             the routable model ids ("auto" plus each configured provider)
+GET  /v1/models             the routable model ids ("auto" plus each configured provider); needs a valid key,
+                             but does not count against its quota
 GET  /health                liveness; per-provider detail for the master key
 plus the n8n gateway's API (/baalebos-ai, -signup, -health; also under /webhook/), see legacy.py.
 
@@ -152,7 +153,7 @@ def create_app(settings: Optional[Settings] = None, *, http_client: Optional[htt
 
     @app.get("/v1/models")
     async def models(request: Request) -> dict:
-        await request.app.state.auth.authorize(request.headers)
+        await request.app.state.auth.authenticate(request.headers)  # a valid key; listing models is not a request
         router: Router = request.app.state.router
         created = int(time.time())
         data = [{"id": "auto", "object": "model", "created": created, "owned_by": "baalebos",

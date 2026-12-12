@@ -76,8 +76,8 @@ Slice 1 shipped in `gateway/`; see [gateway/README.md](../gateway/README.md).
 - [x] Move the SDK and CLI to `/v1` (streaming, `messages[]`, system role), with automatic fallback to the legacy
   API where `/v1` is not deployed yet.
 - [ ] Accept: Aider or Continue run against it unmodified, verified against a staging deployment (cut-over stage 0).
-- [ ] `GET /v1/models` checks the key through the quota query, so listing models counts as a request. Check keys
-  without counting for it.
+- [x] `GET /v1/models` checks the key without counting a request (`sql/check_key.sql`), so clients that list
+  models on start-up use no quota (gateway 0.2.1).
 
 ### P1: health-aware routing
 - [x] Circuit breaking on 429 with `Retry-After`, on 401/403, and on repeated 5xx errors or timeouts. EWMA latency

@@ -161,6 +161,34 @@ async def test_models_requires_a_key(make_client):
     assert (await c.get("/v1/models")).status_code == 401
 
 
+async def test_listing_models_needs_a_valid_key_but_counts_nothing(make_client):
+    quota = FakeQuota({"user-key": 2, "spent-key": 0})
+    c = await make_client(quota=quota)
+    user = {"Authorization": "Bearer user-key"}
+    for _ in range(5):  # OpenAI clients list models on start-up, often more than once
+        assert (await c.get("/v1/models", headers=user)).status_code == 200
+    assert quota.checked == [] and quota.verified == ["user-key"] * 5 and quota.keys["user-key"] == 2
+    # a key over its daily limit is still a valid key: it can list models, only chat is refused
+    assert (await c.get("/v1/models", headers={"x-api-key": "spent-key"})).status_code == 200
+    assert (await chat(c, headers={"Authorization": "Bearer spent-key"})).status_code == 429
+    # chat still counts
+    assert (await chat(c, headers=user)).status_code == 200 and quota.keys["user-key"] == 1
+
+    r = await c.get("/v1/models", headers={"Authorization": "Bearer nope"})
+    assert r.status_code == 401 and r.json()["error"]["code"] == "invalid_api_key"
+    r = await c.get("/v1/models", headers={"Authorization": ""})
+    assert r.status_code == 401 and r.json()["error"]["code"] == "missing_api_key"
+    assert (await c.get("/v1/models", headers={"Authorization": f"Bearer {MASTER}"})).status_code == 200
+    assert "Bearer " + MASTER not in quota.verified and MASTER not in quota.verified  # never looked up
+
+
+async def test_listing_models_with_the_database_down_is_a_503_not_a_401(make_client):
+    c = await make_client(quota=FakeQuota(fail=True))
+    r = await c.get("/v1/models", headers={"Authorization": "Bearer user-key"})
+    assert r.status_code == 503 and r.json()["error"]["code"] == "key_service_unavailable"
+    assert (await c.get("/v1/models", headers={"Authorization": f"Bearer {MASTER}"})).status_code == 200
+
+
 async def test_health_public_and_admin_views(make_client):
     c = await make_client()
     c.headers.pop("Authorization")

@@ -1,5 +1,16 @@
 # Changelog
 
+## Gateway service 0.2.1 - Unreleased
+
+### Fixed
+- `GET /v1/models` counted as a request against the key's daily quota, because it checked the key with the quota
+  statement. OpenAI clients list models on start-up, so each start used up quota. It now checks the key with a new
+  read-only `sql/check_key.sql` (one index lookup, nothing written or locked):
+  - a missing or unknown key is still a 401;
+  - a database outage is a 503;
+  - a key over its daily limit can still list models; only chat is refused.
+- `nexus-gateway-smoke` now uses three requests of a key's quota, not four.
+
 ## TypeScript SDK (@baalebos/ai) 1.2.0 - Unreleased
 
 ### Added

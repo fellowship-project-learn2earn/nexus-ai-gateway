@@ -16,7 +16,7 @@ either one works on both.
 | Endpoint | Auth | Notes |
 |---|---|---|
 | `POST /v1/chat/completions` | key | `messages[]` (system / developer / user / assistant / tool), `stream`, `stream_options.include_usage`, `tools`, `tool_choice`, `response_format`, `temperature`, `top_p`, `max_tokens`, `stop`, `seed` |
-| `GET /v1/models` | key | `auto`, plus every configured provider with its capabilities and whether it is available right now |
+| `GET /v1/models` | key (not counted) | `auto`, plus every configured provider with its capabilities and whether it is available right now. The key is checked but no request is counted, so clients that list models on start-up use no quota. |
 | `GET /health` | none | Status and provider counts. With the master key it also returns per-provider breaker state and EWMA latency |
 | `POST /baalebos-ai` | key | The n8n API, unchanged: `{message, mode, model, models, temperature, debug}` returns `{success, text, output, usedModel, provider, routingSummary, ...}`. Modes are `auto`, `manual`, `fanout` and `fallback`. Also served under `/webhook/` |
 | `POST /baalebos-ai-signup` | none | Returns `{api_key}`. Limited to `SIGNUPS_PER_IP_PER_DAY` keys per network per day. Needs `DATABASE_URL` |

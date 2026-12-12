@@ -111,6 +111,7 @@ class FakeQuota:
         self.keys = dict(keys or {})  # key -> remaining requests
         self.fail = fail
         self.checked: List[str] = []
+        self.verified: List[str] = []
         self.signups: List[tuple] = []
 
     async def create_key(self, client_ip, max_per_day, salt):
@@ -122,6 +123,12 @@ class FakeQuota:
         key = f"minted-{len(self.signups)}"
         self.keys[key] = 50
         return key
+
+    async def known(self, api_key):
+        self.verified.append(api_key)
+        if self.fail:
+            raise ConnectionError("db down")
+        return api_key in self.keys
 
     async def check(self, api_key):
         self.checked.append(api_key)

@@ -173,8 +173,9 @@ def test_smoke_stage_a_splits_v1_to_the_gateway_and_keeps_legacy_on_n8n(live_gat
     assert smoke.run(PUBLIC, "a", "good-key", False, 10, transport=Split(base, ["/v1/", "/health"])) == 0
     out = capsys.readouterr().out
     assert out.count("PASS") == 8 and "PASS  legacy chat" in out and "n8n, groq-llama-3.3-70b" in out
-    # /v1/models, chat and stream hit the gateway (each counts against the key); legacy chat hit n8n
-    assert quota.checked.count("good-key") == 3
+    # /v1 chat and stream hit the gateway and count against the key; /v1/models checks it without counting;
+    # legacy chat hit n8n
+    assert quota.checked.count("good-key") == 2 and quota.verified.count("good-key") == 1
 
 
 def test_smoke_catches_a_path_served_by_the_wrong_backend(live_gateway, capsys):

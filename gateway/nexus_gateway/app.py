@@ -7,6 +7,9 @@ plus the n8n gateway's API (/baalebos-ai, -signup, -health; also under /webhook/
 
 Responses are standard OpenAI objects. Gateway-specific information rides in an `x_baalebos` field (ignored by
 OpenAI SDKs) and an `x-baalebos-provider` header: which provider answered and the failover path taken.
+
+Every response also carries `x-baalebos-gateway: nexus-gateway/<version>`, so during the cut-over from n8n anyone
+can tell which backend served a path. CORS is open by default (CORS_ALLOW_ORIGINS), matching n8n's webhooks.
 """
 from __future__ import annotations
 
@@ -19,6 +22,7 @@ from typing import Any, AsyncIterator, Optional
 
 import httpx
 from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from . import __version__, legacy
@@ -30,6 +34,25 @@ from .errors import APIError, UpstreamError
 from .router import Router
 
 log = logging.getLogger("nexus_gateway")
+SERVER_HEADER = (b"x-baalebos-gateway", f"nexus-gateway/{__version__}".encode())
+
+
+class ServedBy:
+    """Pure ASGI middleware (it leaves streaming untouched) that stamps every response with SERVER_HEADER."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+
+        async def stamped(message):
+            if message["type"] == "http.response.start":
+                message["headers"] = [*message.get("headers", []), SERVER_HEADER]
+            await send(message)
+
+        await self.app(scope, receive, stamped)
 
 ROLES = {"system", "developer", "user", "assistant", "tool"}
 SENSITIVE = legacy.SENSITIVE
@@ -101,6 +124,12 @@ def create_app(settings: Optional[Settings] = None, *, http_client: Optional[htt
 
     app = FastAPI(title="Baalebos AI Gateway", version=__version__, lifespan=lifespan,
                   docs_url=None, redoc_url=None, openapi_url=None)
+    if settings.cors_allow_origins:
+        app.add_middleware(CORSMiddleware, allow_origins=list(settings.cors_allow_origins), allow_credentials=False,
+                           allow_methods=["GET", "POST", "OPTIONS"],
+                           allow_headers=["Authorization", "Content-Type", "x-api-key"],
+                           expose_headers=["x-baalebos-provider", "x-baalebos-gateway", "Retry-After"], max_age=600)
+    app.add_middleware(ServedBy)
 
     @app.exception_handler(APIError)
     async def api_error(_: Request, exc: APIError) -> JSONResponse:

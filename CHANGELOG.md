@@ -1,5 +1,24 @@
 # Changelog
 
+## Gateway service 0.2.0 - Unreleased
+
+### Added
+- `docs/CUTOVER.md`: a staged plan for moving `gateway.baalebo.xyz` from n8n to the gateway service
+  (staging, `/v1` first, then the legacy API, then retiring n8n), with checks and a one-step rollback at every
+  stage.
+- `nexus-gateway-smoke`: checks a deployment end to end and verifies which backend serves each path for a given stage.
+  It covers health, bad-key rejection, signup, legacy chat, `/v1` models, chat and streaming.
+- Every response carries `x-baalebos-gateway: nexus-gateway/<version>`, so traffic served by the gateway can be
+  told apart from n8n.
+- CORS, open by default like n8n's webhooks, configurable with `CORS_ALLOW_ORIGINS`.
+- `GATEWAY_DEADLINE_MS`, the n8n variable name, is accepted for the overall deadline.
+- Compose: `cloudflared` waits for the gateway's health check.
+
+### Fixed
+- A provider stream that ended with neither a finish reason nor `[DONE]` (the provider hung up part-way) was passed
+  on as a complete answer. It now ends in an `upstream_stream_error` event, for OpenAI-style providers, Gemini and
+  Cohere alike.
+
 ## [1.2.0] - Unreleased
 
 ### Added

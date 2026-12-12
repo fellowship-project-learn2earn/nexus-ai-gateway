@@ -1,7 +1,10 @@
 """Fixtures: an app wired to a scripted fake of every upstream provider, no network, no database."""
 from __future__ import annotations
 
+import asyncio
 import json
+import socket
+import threading
 from typing import Callable, Dict, List
 
 import httpx
@@ -173,3 +176,38 @@ async def make_client(upstream, clock):
         await client.aclose()
         await ctx.__aexit__(None, None, None)
         await http.aclose()
+
+
+@pytest.fixture
+def live_gateway():
+    """The app under uvicorn on a real port, with scripted providers and an in-memory key store."""
+    import uvicorn
+
+    upstream = Upstream()
+    quota = FakeQuota()
+    settings = Settings.from_env({**ALL_KEYS, "GATEWAY_API_KEY": MASTER})
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    holder = {}
+
+    def run():
+        async def main():
+            http = httpx.AsyncClient(transport=httpx.MockTransport(upstream))
+            app = create_app(settings, http_client=http, quota=quota)
+            server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+            holder["server"] = server
+            await server.serve()
+        asyncio.run(main())
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    for _ in range(100):
+        server = holder.get("server")
+        if server is not None and server.started:
+            break
+        threading.Event().wait(0.05)
+    yield f"http://127.0.0.1:{port}", upstream, quota
+    holder["server"].should_exit = True
+    thread.join(timeout=5)

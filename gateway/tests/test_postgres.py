@@ -1,6 +1,8 @@
 """PostgresQuotaStore against a real Postgres, using the repository's own sql/*.sql.
 Runs when TEST_DATABASE_URL is set (CI provides a postgres service); skipped otherwise."""
+import hashlib
 import os
+import re
 
 import pytest
 
@@ -9,6 +11,10 @@ from nexus_gateway.config import DEFAULT_SQL_DIR
 
 DSN = os.environ.get("TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not DSN, reason="TEST_DATABASE_URL not set")
+
+
+def sha(key: str) -> str:
+    return hashlib.sha256(key.encode()).hexdigest()
 
 
 @pytest.fixture
@@ -31,7 +37,8 @@ async def test_per_key_limit_unknown_keys_and_counters(pool):
     assert await store.check("k-a") == (False, True)  # -> 429
     assert await store.check("nope") == (False, False)  # -> 401
     assert await store.check("x' OR '1'='1") == (False, False)
-    row = await pool.fetchrow("SELECT daily_request_count, total_request_count FROM api_keys WHERE api_key='k-a'")
+    row = await pool.fetchrow("SELECT daily_request_count, total_request_count FROM api_keys WHERE api_key_hash=$1",
+                              sha("k-a"))
     assert tuple(row) == (2, 2)
 
 
@@ -46,12 +53,28 @@ async def test_signup_mints_keys_with_a_per_network_limit(pool):
     store = PostgresQuotaStore(pool, DEFAULT_SQL_DIR, public_daily_cap=1000)
     first = await store.create_key("203.0.113.7", 2, "salt")
     second = await store.create_key("203.0.113.7", 2, "salt")
-    assert first and second and first != second and len(first) == 64
+    assert first and second and first != second
+    assert re.fullmatch(r"blb_[0-9a-f]{8}_[0-9a-f]{64}", first)
     assert await store.create_key("203.0.113.7", 2, "salt") is None  # third from the same network today
     assert await store.create_key("198.51.100.1", 2, "salt")  # another network is unaffected
     assert await store.check(first) == (True, True)
-    stored = await pool.fetchval("SELECT signup_ip_hash FROM api_keys WHERE api_key=$1", first)
-    assert stored and "203.0.113.7" not in stored  # only a salted hash is kept
+    row = await pool.fetchrow("SELECT api_key, key_prefix, signup_ip_hash FROM api_keys WHERE api_key_hash=$1",
+                              sha(first))
+    assert row["api_key"] is None and row["key_prefix"] == first[:12]  # the key itself is never stored
+    assert row["signup_ip_hash"] and "203.0.113.7" not in row["signup_ip_hash"]  # only a salted hash of the IP
+
+
+async def test_scrub_removes_plaintext_and_every_key_keeps_working(pool):
+    store = PostgresQuotaStore(pool, DEFAULT_SQL_DIR, public_daily_cap=1000)
+    minted = await store.create_key("203.0.113.9", 5, "salt")
+    async with pool.acquire() as con:
+        await con.execute((DEFAULT_SQL_DIR / "scrub_plaintext_keys.sql").read_text())
+    assert await pool.fetchval("SELECT COUNT(*) FROM api_keys WHERE api_key IS NOT NULL") == 0
+    assert await store.check("k-b") == (True, True)  # issued as plaintext before hashing
+    assert await store.check(minted) == (True, True)
+    await pool.execute("INSERT INTO api_keys (api_key, label) VALUES ('admin-added', 'x')")
+    assert await pool.fetchval("SELECT api_key FROM api_keys WHERE label='x'") is None
+    assert await store.check("admin-added") == (True, True)
 
 
 async def test_end_to_end_through_the_app(pool, upstream):

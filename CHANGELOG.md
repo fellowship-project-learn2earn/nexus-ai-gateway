@@ -1,5 +1,18 @@
 # Changelog
 
+## Hashed API keys - Unreleased
+
+### Security
+- API keys are stored as SHA-256 hashes. `check_key_and_quota.sql` hashes the presented key and looks it up by
+  `api_key_hash` (unique index). This applies to both the gateway service and the n8n workflows, which are
+  regenerated from the same SQL.
+- New keys look like `blb_<8 hex>_<64 hex>` (288 random bits) and are never written to the table. Only their hash and
+  the display prefix are kept.
+- Upgrading is non-breaking. `sql/schema.sql` backfills hashes for existing keys and adds a trigger that hashes
+  plaintext written by older code, so old keys keep working and old and new code can run side by side.
+- `sql/scrub_plaintext_keys.sql` removes the remaining plaintext once every reader is updated. After it, the
+  trigger discards plaintext from admin inserts too. The rollout steps are in `docs/OPERATIONS.md`.
+
 ## [1.2.0] - Unreleased
 
 ### Added

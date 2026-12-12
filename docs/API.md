@@ -58,7 +58,8 @@ Always JSON with `error` and `message`.
 
 ## POST `/baalebos-ai-signup`
 
-No body, no key. Returns `{"api_key": "..."}` (64 hex characters). Rate limited per network (default 10 keys per
+No body, no key. Returns `{"api_key": "blb_..."}`: `blb_`, an 8-hex display prefix, `_`, then 64 hex characters. Keys issued before
+keys were hashed are 64 hex characters and keep working. Treat the format as opaque. Rate limited per network (default 10 keys per
 IP per day); over the limit it returns `429 too_many_signups`.
 
 ## GET `/baalebos-ai-health`

@@ -74,22 +74,64 @@ Fix a failing provider by setting its `<PREFIX>_MODEL` variable.
 pg_dump "postgresql://USER:PASSWORD@HOST:PORT/DBNAME" > backup-$(date +%F).sql
 ```
 
-**Managing keys** (run in the database console):
+**Managing keys** (run in the database console). Keys are stored as `sha256` hashes, so find a row by hashing the
+key someone gives you, or by its display prefix (`key_prefix`, such as `blb_1a2b3c4d`), which is safe to show and log:
 
 ```sql
 -- usage today
 SELECT COUNT(*) AS keys, SUM(daily_request_count) FILTER (WHERE last_request_date = CURRENT_DATE) AS requests_today
 FROM api_keys;
 
+-- find a key
+SELECT id, key_prefix, label, daily_limit, daily_request_count FROM api_keys
+WHERE api_key_hash = encode(sha256(convert_to('<key>', 'UTF8')), 'hex');
+
 -- raise one key's daily limit
-UPDATE api_keys SET daily_limit = 500 WHERE api_key = '...';
+UPDATE api_keys SET daily_limit = 500 WHERE api_key_hash = encode(sha256(convert_to('<key>', 'UTF8')), 'hex');
 
 -- revoke a key (the SDK registers a fresh one automatically on its next call)
-DELETE FROM api_keys WHERE api_key = '...';
+DELETE FROM api_keys WHERE api_key_hash = encode(sha256(convert_to('<key>', 'UTF8')), 'hex');
 
 -- a key that should bypass the shared public cap
-UPDATE api_keys SET is_team = TRUE, label = 'partner-x' WHERE api_key = '...';
+UPDATE api_keys SET is_team = TRUE, label = 'partner-x' WHERE api_key_hash = encode(sha256(convert_to('<key>', 'UTF8')), 'hex');
+
+-- issue a key yourself: a trigger stores its hash (and, after the scrub below, only its hash)
+INSERT INTO api_keys (api_key, is_team, label)
+VALUES ('blb_' || substr(md5(random()::text), 1, 8) || '_' || replace(gen_random_uuid()::text, '-', '')
+        || replace(gen_random_uuid()::text, '-', ''), TRUE, 'partner-y')
+RETURNING api_key;   -- copy it now: after the scrub this returns NULL, so generate the key client-side instead
 ```
+
+**Hashed keys: rollout.** Keys are looked up by `sha256(key)`. New keys (`blb_<8 hex>_<64 hex>`) are stored only as
+that hash plus a display prefix, and keys issued earlier keep working because their hashes are backfilled. Every
+step below leaves service running:
+
+1. **Back up** the database (see *Backups*).
+2. **Run `sql/schema.sql`.** It is idempotent and takes milliseconds:
+   - adds `api_key_hash` and `key_prefix`;
+   - backfills the hashes;
+   - makes the plaintext column optional;
+   - adds a trigger that hashes any plaintext key written by older code.
+
+   Older code keeps working unchanged after this step.
+3. **Re-import the n8n workflows** (`n8n/gateway.workflow.json`, `n8n/signup.workflow.json`) and re-select the
+   Postgres credential, as in *First deployment* steps 4 to 6.
+4. **Deploy the gateway service** with this release.
+
+   Do steps 3 and 4 in that order and close together. A key minted by an updated component exists only as a hash,
+   and a not-yet-updated n8n gateway would reject it.
+5. **Verify:**
+   - sign up (`curl -X POST .../baalebos-ai-signup`): the key starts with `blb_`;
+   - chat with that key, and with an older key;
+   - `SELECT COUNT(*) FROM api_keys WHERE api_key_hash IS NULL` returns 0.
+6. **Scrub the plaintext of older keys:**
+
+   ```bash
+   psql "$DATABASE_URL" -f sql/scrub_plaintext_keys.sql
+   ```
+
+   The script prints `plaintext_remaining | 0`. From then on the table holds no usable key. This step cannot be
+   undone, and any reader you missed in step 3 now rejects every key, so do it only after step 5.
 
 ## Recovery
 
@@ -108,6 +150,7 @@ registers a new key by itself. Holders of the master key are unaffected.
 - `PUBLIC_DAILY_CAP` is a soft circuit breaker: concurrent requests can overshoot it by a few.
 - Signup limiting is per network and best-effort. Someone with many IPs can mint many keys; the public cap bounds
   the total damage.
-- `api_keys` stores the keys themselves. They are random bearer tokens, but anyone who can read the table can use
-  them, so treat the database as a secret. Hashing stored keys is a worthwhile next hardening step.
+- `api_keys` stores SHA-256 hashes of keys, not the keys. After the scrub (*Hashed keys: rollout*), reading the table
+  doesn't let anyone use a key. A plain unsalted hash is enough here because keys are 288-bit random tokens, not
+  passwords. Still treat the database as sensitive: it holds signup-IP hashes and usage counters.
 - Free-tier provider terms apply to everything routed through the gateway. Say so to your users.

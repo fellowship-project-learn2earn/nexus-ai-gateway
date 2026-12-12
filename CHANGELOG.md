@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.2.0] - Unreleased
+
+### Added
+- The SDK and `ai` speak the gateway service's OpenAI-compatible `/v1/chat/completions` API:
+  - `system=` and `messages=` (a whole conversation) on `chat`, `chat_raw` and the new `stream`;
+  - `stream()` yields the answer in pieces as they arrive (an async iterator on `AsyncBaalebosAI`);
+  - `chat_json` sends its instructions as a real system message.
+- `api_style=` / `BAALEBOS_API_STYLE` / `ai --api`: `auto` (default), `v1` or `legacy`. `auto` tries `/v1` and,
+  where the gateway has no such route (the n8n gateway), uses the legacy API, remembering that for 24 hours in
+  `~/.config/baalebos_ai/endpoints.json`. Clients move to `/v1` by themselves after the cut-over.
+- `ai` streams answers by default (`--no-stream` to wait), takes `-s/--system`, and keeps a partial answer on
+  screen if the stream breaks (exit code 1). Output stays plain text when piped.
+- `BAALEBOS_API_URL` may also be a bare origin (`https://gw.example`) or a `/v1` base URL.
+
+### Changed
+- `chat_raw()` on `/v1` returns the legacy keys (`text`, `usedModel`, `provider`, `routingSummary`) plus `usage`
+  and the raw OpenAI object as `completion`. On the legacy API it is unchanged.
+- `mode="fanout"` always uses the legacy API, which both backends serve; `/v1` has no fan-out.
+
 ## [1.1.1] - Unreleased
 
 ### Changed

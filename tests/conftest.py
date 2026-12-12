@@ -18,6 +18,13 @@ class FakeResponse:
             raise ValueError("no json")
         return self._body
 
+    def iter_lines(self):
+        for line in self.text.split("\n"):
+            yield line.encode()
+
+    def close(self):
+        pass
+
 
 class Recorder:
     """Stands in for requests.post/get. Each entry in `script` is a FakeResponse or an exception,
@@ -46,6 +53,9 @@ def isolated(monkeypatch, tmp_path):
     monkeypatch.setenv("BAALEBOS_CONFIG_DIR", str(tmp_path / "cfg"))
     monkeypatch.delenv("BAALEBOS_API_KEY", raising=False)
     monkeypatch.delenv("BAALEBOS_API_URL", raising=False)
+    # These suites script the legacy one-prompt protocol. The /v1 protocol and the auto-detection between the
+    # two are covered in test_v1.py, which overrides this.
+    monkeypatch.setenv("BAALEBOS_API_STYLE", "legacy")
     state = SimpleNamespace(sleeps=[], async_sleeps=[])
 
     async def fake_async_sleep(delay):

@@ -164,7 +164,7 @@ async def test_legacy_health_needs_no_key(make_client):
         assert (await c.get(path)).json() == {"status": "ok", "service": "baalebos-ai"}
 
 
-# ---- acceptance: the published Python SDK (1.x) against a real server --------------------------------
+# ---- acceptance: the Python SDK against a real server ------------------------------------------------
 @pytest.fixture
 def live_gateway():
     """The app under uvicorn on a real port, with scripted providers and an in-memory key store."""
@@ -205,6 +205,7 @@ def test_python_sdk_1x_works_unchanged(live_gateway, tmp_path, monkeypatch):
     base, upstream, quota = live_gateway
     monkeypatch.setenv("BAALEBOS_CONFIG_DIR", str(tmp_path))
     monkeypatch.delenv("BAALEBOS_API_KEY", raising=False)
+    monkeypatch.setenv("BAALEBOS_API_STYLE", "legacy")  # the one-prompt protocol 1.x speaks
 
     client = baalebos_ai.BaalebosAI(api_url=f"{base}/webhook/baalebos-ai")
     assert client.chat("hello") == "default-answer"  # registered a key on first use, then chatted
@@ -219,3 +220,39 @@ def test_python_sdk_1x_works_unchanged(live_gateway, tmp_path, monkeypatch):
 
     with pytest.raises(baalebos_ai.BaalebosRequestError):
         client.chat("hi", mode="manual", model="no-such-model")
+
+
+def test_python_sdk_speaks_v1_against_the_gateway(live_gateway, tmp_path, monkeypatch):
+    baalebos_ai = pytest.importorskip("baalebos_ai")
+    if not hasattr(baalebos_ai.BaalebosAI, "stream"):
+        pytest.skip("installed baalebos_ai predates /v1 support")
+    base, upstream, quota = live_gateway
+    monkeypatch.setenv("BAALEBOS_CONFIG_DIR", str(tmp_path))
+    monkeypatch.delenv("BAALEBOS_API_KEY", raising=False)
+    monkeypatch.delenv("BAALEBOS_API_STYLE", raising=False)
+
+    # the documented legacy URL, in auto mode: the SDK finds /v1 on this host and uses it
+    client = baalebos_ai.BaalebosAI(api_url=f"{base}/webhook/baalebos-ai")
+    assert client.chat("hello", system="be brief") == "default-answer"
+    assert client.api_style == "v1" and len(quota.signups) == 1
+    sent = upstream.bodies("groq")[-1]["messages"]
+    assert sent == [{"role": "system", "content": "be brief"}, {"role": "user", "content": "hello"}]
+    assert "".join(client.stream("hello")) == "default answer"  # real SSE through the gateway
+
+    raw = client.chat_raw("hi", mode="manual", model="mistral-small")
+    assert raw["usedModel"] == "mistral-small" and raw["provider"] and raw["routingSummary"]
+    assert raw["completion"]["object"] == "chat.completion"
+    convo = [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "hello"},
+             {"role": "user", "content": "again"}]
+    assert client.chat(messages=convo) == "default-answer"
+    assert upstream.bodies("groq")[-1]["messages"] == convo
+    assert client.chat_raw("x", mode="fanout")["success"] is True  # fanout still goes through the legacy API
+    with pytest.raises(baalebos_ai.BaalebosRequestError, match="no-such-model"):
+        client.chat("hi", model="no-such-model")
+
+    async def async_side():
+        async with baalebos_ai.AsyncBaalebosAI(api_url=base, api_style="v1") as aclient:
+            return [p async for p in aclient.stream("hi")]
+
+    assert "".join(asyncio.run(async_side())) == "default answer"
+    assert not (tmp_path / "endpoints.json").exists()  # nothing to remember: /v1 is here

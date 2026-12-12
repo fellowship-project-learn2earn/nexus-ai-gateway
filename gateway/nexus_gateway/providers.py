@@ -198,8 +198,8 @@ def _call_id() -> str:
     return f"call_{uuid.uuid4().hex[:24]}"
 
 
-async def _sse_data(resp: httpx.Response) -> AsyncIterator[Any]:
-    """JSON payloads of an SSE stream's data lines, stopping at [DONE]."""
+async def _sse_data(resp: httpx.Response, state: Optional[dict] = None) -> AsyncIterator[Any]:
+    """JSON payloads of an SSE stream's data lines, stopping at [DONE] (recorded as state["done"])."""
     async for line in resp.aiter_lines():
         if not line.startswith("data:"):
             continue
@@ -207,6 +207,8 @@ async def _sse_data(resp: httpx.Response) -> AsyncIterator[Any]:
         if not payload:
             continue
         if payload == "[DONE]":
+            if state is not None:
+                state["done"] = True
             return
         try:
             yield json.loads(payload)
@@ -262,11 +264,19 @@ async def openai_stream(p: Provider, http: httpx.AsyncClient, req: Mapping[str, 
         async with http.stream("POST", p.url, json=_openai_body(p, req, True), headers=_openai_headers(p),
                                timeout=timeout) as resp:
             await _raise_for_status(resp)
-            async for chunk in _sse_data(resp):
+            state: dict = {}
+            finished = False
+            async for chunk in _sse_data(resp, state):
                 if isinstance(chunk, dict) and chunk.get("error"):
                     raise UpstreamError(f"error in stream: {str(chunk['error'])[:300]}")
                 if isinstance(chunk, dict) and (chunk.get("choices") or chunk.get("usage")):
-                    yield {"choices": chunk.get("choices") or [], "usage": chunk.get("usage")}
+                    choices = chunk.get("choices") or []
+                    finished = finished or any(isinstance(c, dict) and c.get("finish_reason") for c in choices)
+                    yield {"choices": choices, "usage": chunk.get("usage")}
+            # Neither [DONE] nor a finish_reason: the provider hung up part-way. Passing that on as a complete
+            # answer would hide the truncation from the client.
+            if not (finished or state.get("done")):
+                raise UpstreamError("stream ended before the answer was complete")
     except httpx.HTTPError as exc:
         raise _net_error(exc) from exc
 
@@ -475,6 +485,8 @@ async def gemini_stream(p: Provider, http: httpx.AsyncClient, req: Mapping[str, 
                     yield {"choices": [{"index": 0, "delta": delta, "finish_reason": None}]}
             if not role_sent:
                 raise UpstreamError(f"empty response (finishReason={finish})")
+            if finish is None:  # Gemini marks its last chunk with finishReason; without it the stream was cut
+                raise UpstreamError("stream ended before the answer was complete")
             reason = "tool_calls" if calls_seen else _GEMINI_FINISH.get(finish, "stop")
             yield {"choices": [{"index": 0, "delta": {}, "finish_reason": reason}], "usage": usage}
     except httpx.HTTPError as exc:
@@ -630,7 +642,8 @@ async def cohere_stream(p: Provider, http: httpx.AsyncClient, req: Mapping[str, 
                     return
             if not produced:
                 raise UpstreamError("empty response")
-            yield chunk({}, "tool_calls" if tool_index >= 0 else "stop")
+            # every complete Cohere stream ends with message-end; without it the answer was cut off
+            raise UpstreamError("stream ended before the answer was complete")
     except httpx.HTTPError as exc:
         raise _net_error(exc) from exc
 

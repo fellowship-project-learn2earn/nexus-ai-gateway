@@ -1,5 +1,8 @@
 # Operations runbook
 
+> Traffic is moving from these n8n workflows to the gateway service in `gateway/`. The staged plan, checks and
+> rollback are in [CUTOVER.md](CUTOVER.md). Until stage B is complete, this runbook still describes production.
+
 The gateway is three n8n workflows plus one Postgres table. **This repository is the source of truth**: the
 workflow JSON in `n8n/` is generated from tested sources (`python3 n8n/build_workflows.py`), so losing an n8n
 instance never means losing the workflows.
@@ -56,7 +59,9 @@ curl -s -X POST $GW/baalebos-ai -H "Content-Type: application/json" -H "x-api-ke
 
 ## Routine
 
-**Uptime.** Point an uptime monitor at `/webhook/baalebos-ai-health`. It checks n8n only, not the database or providers.
+**Uptime.** Point an uptime monitor at `/webhook/baalebos-ai-health`. On n8n it checks n8n only, not the database or
+providers. Once the gateway serves it (cut-over stage A), also monitor `/health`, which reports `degraded` when no
+provider is available.
 
 **Provider health.** Providers retire models without notice. As the master key, ask every provider at once and
 read the raw errors:

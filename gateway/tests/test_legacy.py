@@ -1,14 +1,9 @@
 """The n8n-compatible API: /baalebos-ai, -signup, -health (and the same under /webhook/)."""
 import asyncio
-import socket
-import threading
 
 import httpx
 import pytest
-from conftest import ALL_KEYS, HOSTS, MASTER, FakeQuota, Upstream
-
-from nexus_gateway.app import create_app
-from nexus_gateway.config import Settings
+from conftest import HOSTS, FakeQuota
 
 
 async def ask(client, path="/webhook/baalebos-ai", headers=None, **body):
@@ -165,41 +160,6 @@ async def test_legacy_health_needs_no_key(make_client):
 
 
 # ---- acceptance: the Python SDK against a real server ------------------------------------------------
-@pytest.fixture
-def live_gateway():
-    """The app under uvicorn on a real port, with scripted providers and an in-memory key store."""
-    import uvicorn
-
-    upstream = Upstream()
-    quota = FakeQuota()
-    settings = Settings.from_env({**ALL_KEYS, "GATEWAY_API_KEY": MASTER})
-
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
-    holder = {}
-
-    def run():
-        async def main():
-            http = httpx.AsyncClient(transport=httpx.MockTransport(upstream))
-            app = create_app(settings, http_client=http, quota=quota)
-            server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
-            holder["server"] = server
-            await server.serve()
-        asyncio.run(main())
-
-    thread = threading.Thread(target=run, daemon=True)
-    thread.start()
-    for _ in range(100):
-        server = holder.get("server")
-        if server is not None and server.started:
-            break
-        threading.Event().wait(0.05)
-    yield f"http://127.0.0.1:{port}", upstream, quota
-    holder["server"].should_exit = True
-    thread.join(timeout=5)
-
-
 def test_python_sdk_1x_works_unchanged(live_gateway, tmp_path, monkeypatch):
     baalebos_ai = pytest.importorskip("baalebos_ai")
     base, upstream, quota = live_gateway

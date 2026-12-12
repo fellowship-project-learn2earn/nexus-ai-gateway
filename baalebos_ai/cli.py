@@ -7,7 +7,7 @@ import sys
 from typing import List, Optional
 
 from . import __version__
-from .client import BaalebosAI, check_status
+from .client import API_STYLES, BaalebosAI, check_status
 from .exceptions import (
     BaalebosAuthError,
     BaalebosConnectionError,
@@ -23,7 +23,8 @@ def build_parser() -> argparse.ArgumentParser:
         prog="ai",
         description="Ask the Baalebos AI gateway (9 free-tier LLM providers, automatic failover).",
         epilog=(
-            'Examples:  ai "explain recursion"  |  cat error.log | ai "what went wrong?"  |  ai --status'
+            'Examples:  ai "explain recursion"  |  cat error.log | ai "what went wrong?"  |  '
+            'ai -s "reply in one line" "what is DNS?"  |  ai --status'
         ),
     )
     p.add_argument("prompt", nargs="*", help="the prompt; text piped on stdin is appended to it")
@@ -31,6 +32,12 @@ def build_parser() -> argparse.ArgumentParser:
                    help="auto (default) tries providers in order; also manual, fanout, fallback. "
                         "Unknown values behave like auto")
     p.add_argument("--model", help='provider id, for --mode manual (e.g. "groq-llama-3.3-70b")')
+    p.add_argument("-s", "--system", help="instructions for the model, sent as a system message")
+    p.add_argument("--no-stream", action="store_true",
+                   help="wait for the whole answer instead of printing it as it arrives")
+    p.add_argument("--api", choices=API_STYLES, default=None,
+                   help="gateway API: auto (default; /v1, or the legacy API where there is no /v1), v1 or "
+                        "legacy. Also settable as BAALEBOS_API_STYLE")
     p.add_argument("--raw", action="store_true", help="print the gateway's full JSON response")
     p.add_argument("--no-stdin", action="store_true", help="never read piped input")
     p.add_argument("--status", action="store_true", help="check that the gateway is up, then exit")
@@ -45,6 +52,24 @@ def _read_stdin() -> str:
         return sys.stdin.read().strip()
     except (OSError, ValueError):
         return ""
+
+
+def _print_stream(pieces) -> None:
+    """Print each piece as it arrives. Plain text either way, so `ai ... | cat` carries no escape codes.
+    If the answer breaks off, what arrived stays printed and the error follows on stderr."""
+    out = sys.stdout
+    started = False
+    try:
+        for piece in pieces:
+            if not started:
+                out.write("\n")
+                started = True
+            out.write(piece)
+            out.flush()
+    finally:
+        if started:
+            out.write("\n\n")
+            out.flush()
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -71,11 +96,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 2
 
     try:
-        client = BaalebosAI()
+        client = BaalebosAI(api_style=args.api)
+        options = {"mode": args.mode, "model": args.model, "system": args.system}
         if args.raw:
-            print(json.dumps(client.chat_raw(prompt, mode=args.mode, model=args.model), indent=2))
+            print(json.dumps(client.chat_raw(prompt, **options), indent=2))
+        elif args.no_stream:
+            print("\n" + client.chat(prompt, **options) + "\n")
         else:
-            print("\n" + client.chat(prompt, mode=args.mode, model=args.model) + "\n")
+            _print_stream(client.stream(prompt, **options))
         return 0
     except BaalebosRateLimitError as exc:
         print(f"Limit reached: {exc}", file=sys.stderr)

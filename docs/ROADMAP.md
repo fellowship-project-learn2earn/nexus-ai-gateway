@@ -57,7 +57,8 @@ Slice 1 shipped in `gateway/`; see [gateway/README.md](../gateway/README.md).
 - [x] The `/baalebos-ai` API (chat, signup and health, also under `/webhook/`) served unchanged. SDK 1.x is tested
   against it end to end.
 - [ ] Switch over: route the public hostname to this service, then retire the n8n request workflows.
-- [ ] Move the SDK and CLI to `/v1` (streaming, `messages[]`). This is the Phase 2 CLI work.
+- [x] Move the SDK and CLI to `/v1` (streaming, `messages[]`, system role), with automatic fallback to the legacy
+  API where `/v1` is not deployed yet.
 - [ ] Accept: Aider or Continue run against it unmodified, verified against a staging deployment.
 
 ### P1: health-aware routing
@@ -77,8 +78,8 @@ Slice 1 shipped in `gateway/`; see [gateway/README.md](../gateway/README.md).
 ## Phase 2: `ai` as an everyday CLI
 
 - **P1, streaming output:**
-  - Render tokens as they arrive.
-  - When stdout is a TTY, render Markdown and code with `rich`; when piped, print plain text.
+  - [x] Render tokens as they arrive (1.2.0).
+  - [ ] When stdout is a TTY, render Markdown and code with `rich`; when piped, print plain text.
 - **P1, context injection:**
   - `@path` file references in prompts;
   - `--diff`, which attaches `git diff --staged`;

@@ -1,12 +1,12 @@
 """
 Structured (JSON) output helper.
 
-The gateway's contract is one prompt string in, raw text out: there is no
-system-prompt field, and no guarantee that whichever of the fallback
-providers answers will obey "return only JSON". So this module (1) folds
-your instructions into the prompt text and (2) extracts a JSON object
-leniently from whatever comes back -- bare, fenced, surrounded by chatter,
-or sitting next to unrelated {braces}.
+There is no guarantee that whichever of the fallback providers answers will
+obey "return only JSON". So this module (1) phrases your instructions as a
+system message (on /v1) or folds them into the prompt text (on the legacy
+one-string API), and (2) extracts a JSON object leniently from whatever comes
+back -- bare, fenced, surrounded by chatter, or sitting next to unrelated
+{braces}.
 """
 from __future__ import annotations
 
@@ -16,16 +16,28 @@ from typing import List, Optional
 
 from .exceptions import BaalebosStructuredOutputError
 
-__all__ = ["BaalebosStructuredOutputError", "build_structured_prompt", "extract_json", "parse_structured_response"]
+__all__ = [
+    "BaalebosStructuredOutputError",
+    "build_structured_messages",
+    "build_structured_prompt",
+    "extract_json",
+    "parse_structured_response",
+]
+
+JSON_ONLY = "Respond with ONLY the JSON object described above. No markdown fences, no commentary before or after it."
 
 
 def build_structured_prompt(system_instructions: str, user_content: str) -> str:
-    return (
-        f"{system_instructions.strip()}\n\n"
-        f"{user_content.strip()}\n\n"
-        "Respond with ONLY the JSON object described above. No markdown fences, "
-        "no commentary before or after it."
-    )
+    """One prompt string, for the legacy API (it has no system role)."""
+    return f"{system_instructions.strip()}\n\n{user_content.strip()}\n\n{JSON_ONLY}"
+
+
+def build_structured_messages(system_instructions: str, user_content: str) -> List[dict]:
+    """A system + user message pair, for /v1/chat/completions."""
+    return [
+        {"role": "system", "content": f"{system_instructions.strip()}\n\n{JSON_ONLY}"},
+        {"role": "user", "content": user_content.strip()},
+    ]
 
 
 def _balanced_candidates(text: str) -> List[str]:

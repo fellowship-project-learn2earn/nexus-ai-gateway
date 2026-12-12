@@ -32,8 +32,9 @@ ok(legacyRow.api_key_hash === sha('legacy-key-from-before') && legacyRow.key_pre
 const hidx = (await db.query(`SELECT indexdef FROM pg_indexes WHERE tablename='api_keys' AND indexname='idx_api_keys_hash'`)).rows[0];
 ok(hidx && /UNIQUE INDEX .*\(api_key_hash\)/.test(hidx.indexdef), 'unique index on api_key_hash');
 const idx = (await db.query(`SELECT indexdef FROM pg_indexes WHERE tablename='api_keys' AND indexname='idx_api_keys_public_usage'`)).rows[0];
-ok(idx && /\(last_request_date\) INCLUDE \(daily_request_count\) WHERE \(is_team = false\)/.test(idx.indexdef),
-   'partial covering index for the global-cap aggregate exists');
+ok(!idx, 'the covering index for the old SUM() is no longer created (the global cap reads public_usage)');
+ok((await db.query(`SELECT COUNT(*)::int n FROM pg_trigger WHERE tgname LIKE 'trg_api_keys_public_usage%'`)).rows[0].n === 2,
+   'public_usage triggers installed once, even after running the schema twice');
 
 // ---- create_key ----
 const mint = async (ip, max='3') => (await db.query(createSql, [ip, max, 'salt'])).rows[0].api_key;
@@ -91,6 +92,62 @@ ok(allowed === 3, 'global cap of 3 stops public traffic after 3 requests total')
 r = await check('a','3');
 ok(r.allowed === 0 && r.known === true, 'over the global cap -> 429, not 401');
 ok((await check('team','3')).allowed === 1, 'team keys bypass the global cap');
+
+// ---- public_usage: the global-cap counter ----
+// The rule: for every day, the counter equals what the earlier statement SUM()ed from api_keys.
+const legacySum = async (day = 'CURRENT_DATE') => Number((await db.query(
+  `SELECT COALESCE(SUM(daily_request_count),0) n FROM api_keys WHERE last_request_date = ${day} AND NOT is_team`)).rows[0].n);
+const counter = async (day = 'CURRENT_DATE') => Number((await db.query(
+  `SELECT COALESCE(SUM(used),0) n FROM public_usage WHERE day = ${day}`)).rows[0].n);
+const same = async (name) => {
+  const days = (await db.query(`SELECT d::text FROM (SELECT DISTINCT last_request_date d FROM api_keys
+                                UNION SELECT DISTINCT day FROM public_usage) x`)).rows.map(r => `'${r.d}'::date`);
+  let good = true;
+  for (const d of days) if ((await legacySum(d)) !== (await counter(d))) good = false;
+  ok(good && (await legacySum()) === (await counter()), `counter matches SUM(api_keys) on every day: ${name}`);
+};
+await same('after the global-cap requests');
+ok((await counter()) === 3, 'only public requests are counted (team request excluded)');
+// the statement from before this change (still run by not-yet-updated n8n workflows) keeps the counter right too
+const legacyCheck = `WITH usage AS (SELECT COALESCE(SUM(daily_request_count),0) AS used FROM api_keys
+  WHERE last_request_date = CURRENT_DATE AND is_team = FALSE),
+  bumped AS (UPDATE api_keys k SET daily_request_count = CASE WHEN k.last_request_date = CURRENT_DATE
+    THEN k.daily_request_count + 1 ELSE 1 END, last_request_date = CURRENT_DATE,
+    total_request_count = k.total_request_count + 1 FROM usage u
+    WHERE k.api_key_hash = encode(sha256(convert_to($1::text,'UTF8')),'hex') AND (k.is_team OR u.used < $2)
+      AND (k.last_request_date < CURRENT_DATE OR k.daily_request_count < k.daily_limit) RETURNING k.id)
+  SELECT (SELECT COUNT(*) FROM bumped)::int AS allowed`;
+ok((await db.query(legacyCheck, ['a', '100'])).rows[0].allowed === 1, 'the earlier statement still runs');
+await same('a request counted by the earlier statement');
+ok((await check('b', '5')).allowed === 1 && (await check('a', '5')).allowed === 0,
+   'requests counted by either statement count toward the cap the new one enforces');
+await db.query(`UPDATE api_keys SET last_request_date = CURRENT_DATE - 1 WHERE api_key_hash = $1`, [sha('a')]);
+await same('a key moved to yesterday');
+ok((await check('a', '1000')).allowed === 1, 'first request of a new day');
+await same('first request of a new day (count restarts at 1)');
+await db.query(`UPDATE api_keys SET daily_request_count = 0 WHERE api_key_hash = $1`, [sha('b')]);
+await same('an admin resetting one key');
+await db.query(`UPDATE api_keys SET is_team = TRUE WHERE api_key_hash = $1`, [sha('a')]);
+await same('a public key promoted to team');
+await db.query(`UPDATE api_keys SET is_team = FALSE WHERE api_key_hash = $1`, [sha('a')]);
+await same('and back to public');
+await db.query(`INSERT INTO api_keys (api_key, daily_request_count) VALUES ('imported', 7)`);
+await same('an insert that already has usage');
+await db.query(`DELETE FROM api_keys WHERE api_key_hash = $1`, [sha('imported')]);
+await same('a deleted key');
+await db.query(`UPDATE api_keys SET daily_request_count = daily_request_count + 2`);
+await same('a bulk update');
+for (let i = 0; i < 70; i++) await db.query(`INSERT INTO api_keys (api_key, daily_limit) VALUES ($1, 5)`, ['bulk-' + i]);
+for (let i = 0; i < 70; i++) await check('bulk-' + i, '100000');
+await same('70 keys spread over all 64 shards');
+ok((await db.query(`SELECT COUNT(*)::int n FROM public_usage WHERE day = CURRENT_DATE`)).rows[0].n <= 64,
+   'at most 64 counter rows per day, however many keys');
+await db.query(`UPDATE public_usage SET used = used + 999`);   // drift, e.g. a manual edit
+await db.exec(schema);
+await same('re-running schema.sql rebuilds a drifted counter');
+await db.exec(`TRUNCATE api_keys`);
+ok((await counter()) === 0 && (await db.query(`SELECT COUNT(*)::int n FROM public_usage`)).rows[0].n === 0,
+   'truncating api_keys clears the counter');
 
 // ---- scrub: removing the plaintext of keys issued before hashing ----
 await db.exec(`DELETE FROM api_keys`);

@@ -87,6 +87,9 @@ key someone gives you, or by its display prefix (`key_prefix`, such as `blb_1a2b
 SELECT COUNT(*) AS keys, SUM(daily_request_count) FILTER (WHERE last_request_date = CURRENT_DATE) AS requests_today
 FROM api_keys;
 
+-- what the public cap sees today (kept by a trigger; equals the public part of the line above)
+SELECT COALESCE(SUM(used), 0) AS public_requests_today FROM public_usage WHERE day = CURRENT_DATE;
+
 -- find a key
 SELECT id, key_prefix, label, daily_limit, daily_request_count FROM api_keys
 WHERE api_key_hash = encode(sha256(convert_to('<key>', 'UTF8')), 'hex');
@@ -116,7 +119,9 @@ step below leaves service running:
    - adds `api_key_hash` and `key_prefix`;
    - backfills the hashes;
    - makes the plaintext column optional;
-   - adds a trigger that hashes any plaintext key written by older code.
+   - adds a trigger that hashes any plaintext key written by older code;
+   - adds the `public_usage` counter the global cap reads, with the trigger that keeps it in step with
+     `api_keys`. Writers to `api_keys` pause for the few milliseconds the counter takes to build.
 
    Older code keeps working unchanged after this step.
 3. **Re-import the n8n workflows** (`n8n/gateway.workflow.json`, `n8n/signup.workflow.json`) and re-select the
@@ -138,6 +143,16 @@ step below leaves service running:
    The script prints `plaintext_remaining | 0`. From then on the table holds no usable key. This step cannot be
    undone, and any reader you missed in step 3 now rejects every key, so do it only after step 5.
 
+**The public-usage counter.** `PUBLIC_DAILY_CAP` is checked against `public_usage`, a per-day counter split
+into 64 rows, instead of adding up `api_keys` on every request. A trigger on `api_keys` keeps it equal to the
+public part of *usage today* above, whatever writes to the table, admin edits included. To check it, compare the
+two *usage today* queries. If they ever differ, re-run `sql/schema.sql`: it rebuilds the counter. It grows by at most
+64 small rows a day; to prune it, `DELETE FROM public_usage WHERE day < CURRENT_DATE - 30`.
+
+After the rollout, once every reader runs the current statement (both n8n workflows re-imported, or n8n retired),
+`DROP INDEX IF EXISTS idx_api_keys_public_usage;`. Nothing reads that index any more, and without it a request's
+update of its key needs no index writes.
+
 ## Recovery
 
 **Hosting stopped after a Railway trial ended.** Subscribing to a paid plan redeploys the stopped services onto
@@ -152,7 +167,8 @@ registers a new key by itself. Holders of the master key are unaffected.
 ## Capacity and known limits
 
 - n8n runs in a single process by default. Past modest traffic, move to n8n's queue mode with worker processes.
-- `PUBLIC_DAILY_CAP` is a soft circuit breaker: concurrent requests can overshoot it by a few.
+- `PUBLIC_DAILY_CAP` is a soft circuit breaker: concurrent requests read the counter before any of them commits,
+  so they can overshoot it by a few.
 - Signup limiting is per network and best-effort. Someone with many IPs can mint many keys; the public cap bounds
   the total damage.
 - `api_keys` stores SHA-256 hashes of keys, not the keys. After the scrub (*Hashed keys: rollout*), reading the table

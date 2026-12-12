@@ -205,3 +205,33 @@ async def test_quota_check_cost_does_not_grow_with_the_number_of_keys(pool):
                 if n.get("Relation Name") == "public_usage" and n["Node Type"] != "ModifyTable"]
     assert on_usage and all(n["Actual Rows"] <= 64 for n in on_usage)
     assert await counters(pool) == (60_001, 60_001)
+
+
+async def test_an_outdated_schema_is_reported_not_just_a_503(pool, upstream, caplog):
+    """The gateway deployed before sql/schema.sql was run: say so at start-up and on the admin /health."""
+    import logging
+
+    import httpx
+
+    from nexus_gateway.app import create_app
+    from nexus_gateway.config import Settings
+
+    store = PostgresQuotaStore(pool, DEFAULT_SQL_DIR, public_daily_cap=1000)
+    assert await store.diagnose() == "ok"
+    await pool.execute("DROP TABLE public_usage")  # the database as it was before this release's schema
+    assert await store.diagnose() == "schema_outdated"
+
+    settings = Settings.from_env({"GROQ_API_KEY": "k", "DATABASE_URL": DSN, "GATEWAY_API_KEY": "m"})
+    app = create_app(settings, http_client=httpx.AsyncClient(transport=httpx.MockTransport(upstream)))
+    with caplog.at_level(logging.ERROR):
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://gw") as c:
+                health = (await c.get("/health", headers={"Authorization": "Bearer m"})).json()
+                assert health["database"] == "schema_outdated"
+                body = {"messages": [{"role": "user", "content": "hi"}]}
+                r = await c.post("/v1/chat/completions", json=body, headers={"Authorization": "Bearer k-a"})
+                assert r.status_code == 503
+    assert "run sql/schema.sql" in caplog.text
+    async with pool.acquire() as con:  # and running it fixes everything
+        await con.execute((DEFAULT_SQL_DIR / "schema.sql").read_text())
+    assert await store.diagnose() == "ok" and await store.check("k-a") == (True, True)

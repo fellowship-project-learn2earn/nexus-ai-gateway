@@ -124,6 +124,9 @@ class FakeQuota:
         self.keys[key] = 50
         return key
 
+    async def diagnose(self):
+        return "unreachable" if self.fail else "ok"
+
     async def known(self, api_key):
         self.verified.append(api_key)
         if self.fail:

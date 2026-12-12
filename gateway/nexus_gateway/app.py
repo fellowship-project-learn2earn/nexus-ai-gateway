@@ -107,8 +107,17 @@ def create_app(settings: Optional[Settings] = None, *, http_client: Optional[htt
         if store is None and settings.database_url:
             import asyncpg  # imported lazily so tests and DB-less deployments don't need it
 
-            pool = await asyncpg.create_pool(settings.database_url, min_size=1, max_size=10)
+            # min_size=0: connect on first use, so the gateway starts (and the master key works) even while the
+            # database is down; keyed requests get 503 until it is back.
+            pool = await asyncpg.create_pool(settings.database_url, min_size=0, max_size=10)
             store = PostgresQuotaStore(pool, settings.sql_dir, settings.public_daily_cap)
+            state = await store.diagnose()
+            if state == "schema_outdated":
+                log.error("the database schema is out of date: run sql/schema.sql on it. Until then every keyed "
+                          "request fails with 503; only the master key works")
+            elif state == "unreachable":
+                log.warning("the database is unreachable: keyed requests fail with 503 until it is back; "
+                            "the master key keeps working")
         if store is None:
             log.warning("DATABASE_URL is not set: only the master key (GATEWAY_API_KEY) is accepted")
         if not pool_providers:
@@ -147,6 +156,8 @@ def create_app(settings: Optional[Settings] = None, *, http_client: Optional[htt
         out: dict = {"status": "ok" if available else "degraded", "version": __version__,
                      "providers_available": len(available), "providers_configured": len(router.providers)}
         if request.app.state.auth.is_master(request.headers):
+            store = request.app.state.auth.quota
+            out["database"] = await store.diagnose() if store is not None else "not_configured"
             out["providers"] = {p.id: {"provider": p.name, "model": p.model, **router.breaker.snapshot(p.id)}
                                 for p in router.providers}
         return out

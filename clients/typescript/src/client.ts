@@ -59,7 +59,7 @@ export interface ChatOptions {
   temperature?: number | null;
   /** With mode 'manual' (or on /v1 with any mode): the one model to use. */
   model?: string;
-  /** With mode 'models': an ordered fallback list. */
+  /** With mode 'fallback': the providers to try, in order (with 'fanout': the providers to ask). */
   models?: string[];
   /** A system message (instructions) to put before the prompt. */
   system?: string;

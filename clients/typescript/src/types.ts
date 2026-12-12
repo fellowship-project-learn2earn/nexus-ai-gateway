@@ -8,10 +8,11 @@ export interface Message {
  * How the gateway picks a provider:
  * - `auto`: the gateway's own order, with failover (the default);
  * - `manual`: exactly the provider named in `model`;
- * - `models`: the ordered fallback list in `models`;
- * - `fanout`: every provider answers (the legacy API only; it is always sent there).
+ * - `fallback`: the providers in `models`, tried in that order;
+ * - `fanout`: every provider in `models` (or every provider) answers (the legacy API only; it is always sent there).
+ * Other values are accepted and behave like `auto`.
  */
-export type RoutingMode = 'auto' | 'manual' | 'models' | 'fanout' | (string & {});
+export type RoutingMode = 'auto' | 'manual' | 'fallback' | 'fanout' | (string & {});
 
 /** Which wire protocol to speak: `auto` tries /v1 and falls back to the legacy API when there is none. */
 export type ApiStyle = 'auto' | 'v1' | 'legacy';

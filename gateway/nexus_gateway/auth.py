@@ -36,6 +36,19 @@ class QuotaStore(Protocol):
     async def create_key(self, client_ip: str, max_per_day: int, salt: str) -> Optional[str]:
         """Mint a key for this network, or None if it already had max_per_day keys in 24 hours."""
 
+    async def diagnose(self) -> str:
+        """The key store's state: "ok", "unreachable" or "schema_outdated"."""
+
+
+# Every column and table the SQL in sql/ relies on. Missing ones mean sql/schema.sql has not been run on this
+# database since an upgrade, and every keyed request would fail.
+_SCHEMA_PROBES = (
+    "SELECT api_key_hash, key_prefix, is_team, daily_limit, daily_request_count, last_request_date, signup_ip_hash "
+    "FROM api_keys LIMIT 0",
+    "SELECT day, shard, used FROM public_usage LIMIT 0",
+)
+_UNDEFINED_TABLE_OR_COLUMN = ("42P01", "42703")
+
 
 class PostgresQuotaStore:
     def __init__(self, pool, sql_dir: Path, public_daily_cap: int):
@@ -51,6 +64,17 @@ class PostgresQuotaStore:
 
     async def known(self, api_key: str) -> bool:
         return bool(await self.pool.fetchval(self.known_sql, api_key))
+
+    async def diagnose(self) -> str:
+        try:
+            async with self.pool.acquire() as con:
+                for probe in _SCHEMA_PROBES:
+                    await con.execute(probe)
+        except Exception as exc:
+            if getattr(exc, "sqlstate", None) in _UNDEFINED_TABLE_OR_COLUMN:
+                return "schema_outdated"
+            return "unreachable"
+        return "ok"
 
     async def create_key(self, client_ip: str, max_per_day: int, salt: str) -> Optional[str]:
         row = await self.pool.fetchrow(self.create_sql, client_ip, max_per_day, salt)

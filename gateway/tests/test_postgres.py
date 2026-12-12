@@ -92,3 +92,97 @@ async def test_end_to_end_through_the_app(pool, upstream):
             ok = [(await c.post("/v1/chat/completions", json=body, headers={"Authorization": "Bearer k-a"})).status_code
                   for _ in range(3)]
             assert ok == [200, 200, 429]
+
+
+# ---- the global-cap counter (public_usage) under load ------------------------------------------------------------
+
+
+async def counters(pool):
+    legacy = await pool.fetchval("SELECT COALESCE(SUM(daily_request_count),0) FROM api_keys "
+                                 "WHERE last_request_date = CURRENT_DATE AND NOT is_team")
+    counter = await pool.fetchval("SELECT COALESCE(SUM(used),0) FROM public_usage WHERE day = CURRENT_DATE")
+    return legacy, counter
+
+
+async def test_fifty_concurrent_requests_on_different_keys_are_all_counted(pool):
+    import asyncio
+
+    import asyncpg
+
+    await pool.execute("INSERT INTO api_keys (api_key, daily_limit) "
+                       "SELECT 'burst-' || g, 10 FROM generate_series(1, 50) g")
+    big = await asyncpg.create_pool(DSN, min_size=50, max_size=50)
+    try:
+        store = PostgresQuotaStore(big, DEFAULT_SQL_DIR, public_daily_cap=100_000)
+        results = await asyncio.gather(*(store.check(f"burst-{i}") for i in range(1, 51)))
+    finally:
+        await big.close()
+    assert results == [(True, True)] * 50
+    assert await counters(pool) == (50, 50)
+
+
+async def test_fifty_concurrent_requests_on_one_key_never_exceed_its_limit(pool):
+    import asyncio
+
+    import asyncpg
+
+    await pool.execute("INSERT INTO api_keys (api_key, daily_limit) VALUES ('hot', 20)")
+    big = await asyncpg.create_pool(DSN, min_size=50, max_size=50)
+    try:
+        store = PostgresQuotaStore(big, DEFAULT_SQL_DIR, public_daily_cap=100_000)
+        results = await asyncio.gather(*(store.check("hot") for _ in range(50)))
+    finally:
+        await big.close()
+    assert results.count((True, True)) == 20 and results.count((False, True)) == 30
+    assert await counters(pool) == (20, 20)
+
+
+async def test_requests_on_different_keys_do_not_wait_on_each_other(pool):
+    import asyncpg
+
+    sql = (DEFAULT_SQL_DIR / "check_key_and_quota.sql").read_text()
+    await pool.execute("INSERT INTO api_keys (api_key) VALUES ('first'), ('second')")
+    ids = {r["api_key_hash"]: r["id"] for r in await pool.fetch("SELECT id, api_key_hash FROM api_keys")}
+    assert ids[sha("first")] % 64 != ids[sha("second")] % 64  # different counter shards
+    holder, other = await asyncpg.connect(DSN), await asyncpg.connect(DSN)
+    try:
+        tx = holder.transaction()
+        await tx.start()
+        assert (await holder.fetchrow(sql, "first", 1000))["allowed"] == 1  # holds 'first' until the transaction ends
+        await other.execute("SET lock_timeout = '300ms'")
+        assert (await other.fetchrow(sql, "second", 1000))["allowed"] == 1  # no wait on api_keys or public_usage
+        with pytest.raises(asyncpg.exceptions.LockNotAvailableError):  # the same key does wait: the probe works
+            await other.fetchrow(sql, "first", 1000)
+        await tx.rollback()
+    finally:
+        await holder.close()
+        await other.close()
+
+
+def _plan_nodes(node):
+    yield node
+    for child in node.get("Plans", []):
+        yield from _plan_nodes(child)
+
+
+async def test_quota_check_cost_does_not_grow_with_the_number_of_keys(pool):
+    import json
+
+    await pool.execute("INSERT INTO api_keys (api_key, daily_limit, daily_request_count) "
+                       "SELECT 'many-' || g, 1000, 3 FROM generate_series(1, 20000) g")
+    await pool.execute("ANALYZE api_keys")
+    async with pool.acquire() as con:
+        sql = (DEFAULT_SQL_DIR / "check_key_and_quota.sql").read_text().rstrip().rstrip(";")
+        await con.execute(f"PREPARE quota(text, bigint) AS {sql}")
+        raw = await con.fetchval("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) EXECUTE quota('k-b', 1000000)")
+        await con.execute("DEALLOCATE quota")
+    plan = (json.loads(raw) if isinstance(raw, str) else raw)[0]["Plan"]
+    reads = [n for n in _plan_nodes(plan) if n.get("Relation Name") == "api_keys" and n["Node Type"] != "ModifyTable"]
+    # api_keys is only ever reached through the hash index: no scan of today's rows, whatever the key count
+    assert reads and all(n["Node Type"] in ("Index Scan", "Index Only Scan")
+                         and n["Index Name"] == "idx_api_keys_hash" and n["Actual Rows"] <= 1
+                         for n in reads), [(n["Node Type"], n.get("Index Name")) for n in reads]
+    on_usage = [n for n in _plan_nodes(plan)
+                if n.get("Relation Name") == "public_usage" and n["Node Type"] != "ModifyTable"]
+    assert on_usage and all(n["Actual Rows"] <= 64 for n in on_usage)
+    assert await counters(pool) == (60_001, 60_001)

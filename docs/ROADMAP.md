@@ -14,7 +14,7 @@ Priorities:
 - [x] Signup rate-limit bypass in `n8n/client_ip.js` closed: requests with no proxy headers share one bucket.
 - [x] Constant-time master-key comparison (`n8n/master_key.js`).
 - [x] The Python SDK reuses one HTTP connection pool (sync and async).
-- [x] Partial covering index for the global daily-cap aggregate.
+- [x] Partial covering index for the global daily-cap aggregate (since replaced by the `public_usage` counter).
 - [x] `hf-mistral-7b` renamed to `hf-qwen2.5-7b`, with a deprecated alias.
 - [x] Project URLs standardised.
 
@@ -32,12 +32,18 @@ Priorities:
 - [ ] Drop the empty `api_key` column after cut-over stage C, when no older reader can remain.
 
 ### P1: hot-path counters out of the table scan
-- Move per-key RPM/RPD counters and the public daily cap to Redis/Valkey: `INCR` plus `EXPIRE` at 00:00 UTC.
-  Postgres stays the system of record for keys, and usage is flushed to it periodically.
-- Fallback if Redis is not an option: a single-row `public_usage(day, used)` counter updated in the same
-  statement, which takes the `SUM()` off the request path.
-- **Accept:** quota checks cost O(1) per request; a load test at 50 concurrent requests shows no lock waits on
-  `api_keys`.
+- [x] The public daily cap reads a sharded `public_usage(day, shard, used)` counter (at most 64 rows a day) instead
+  of `SUM()`ing `api_keys`. A trigger on `api_keys` keeps it equal to the old `SUM()`, so the n8n workflows still
+  running the earlier statement, admin edits and deletes keep it right during the rollout. Chosen over Redis: it
+  needs no new service, stays atomic with the per-key check, and n8n and the gateway share it unchanged.
+- [x] **Accept:** quota checks cost O(1) per request. The plan reaches `api_keys` only through the hash index
+  (`gateway/tests/test_postgres.py`); median latency is 0.3 ms at 100, 20,000 and 200,000 keys, against 10 ms for
+  the old `SUM()` at 200,000. 50 concurrent requests on 50 keys are all counted exactly, 50 on one key never
+  exceed its limit, and a request never waits on another key's lock.
+- [ ] Run `sql/schema.sql` in production (part of the hashed-keys rollout, *OPERATIONS.md*).
+- [ ] Once every reader runs the new statement, drop `idx_api_keys_public_usage`, so the per-key update needs no
+  index writes (HOT).
+- Per-minute (RPM) limits are not implemented yet; when they are, a Redis/Valkey counter is the natural home.
 
 ### P1: OpenAI-compatible gateway service (replaces the n8n hot path)
 Slice 1 shipped in `gateway/`; see [gateway/README.md](../gateway/README.md).

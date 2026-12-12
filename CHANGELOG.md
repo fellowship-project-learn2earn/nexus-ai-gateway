@@ -1,5 +1,17 @@
 # Changelog
 
+## Quota counters off the hot path - Unreleased
+
+### Changed
+- The public daily cap (`PUBLIC_DAILY_CAP`) is checked against a new `public_usage` counter (at most 64 rows a
+  day) instead of a `SUM()` over every key used today. A quota check now costs the same with 100 keys or 200,000:
+  median 0.3 ms, against 10 ms for the old statement at 200,000 keys. This applies to both the gateway service and
+  the n8n workflows, which are regenerated from the same SQL.
+- A trigger on `api_keys` keeps the counter equal to the old `SUM()`, so code still running the earlier statement,
+  admin edits and deletes keep it right. Run `sql/schema.sql` before deploying; re-running it rebuilds the counter.
+- `sql/schema.sql` no longer creates `idx_api_keys_public_usage`. Existing databases keep it until it is dropped
+  after the rollout (`docs/OPERATIONS.md`).
+
 ## Hashed API keys - Unreleased
 
 ### Security

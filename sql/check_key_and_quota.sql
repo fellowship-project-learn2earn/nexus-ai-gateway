@@ -5,13 +5,16 @@
 -- used to tell 401 from 429).
 -- Keys are stored hashed: the presented key is hashed here and looked up
 -- by api_key_hash, so no plaintext key needs to exist in the table.
+-- Cost is constant: one index lookup by hash and one read of today's public_usage counter rows. The global
+-- cap stays soft: concurrent requests read the counter before any of them commits, so it can overshoot by a few.
 WITH presented AS (
   SELECT encode(sha256(convert_to($1::text, 'UTF8')), 'hex') AS hash
 ),
 usage AS (
-  SELECT COALESCE(SUM(daily_request_count), 0) AS used
-  FROM api_keys
-  WHERE last_request_date = CURRENT_DATE AND is_team = FALSE
+  -- Today's public requests: at most 64 counter rows, kept by a trigger on api_keys (sql/schema.sql).
+  SELECT COALESCE(SUM(used), 0) AS used
+  FROM public_usage
+  WHERE day = CURRENT_DATE
 ),
 bumped AS (
   UPDATE api_keys k

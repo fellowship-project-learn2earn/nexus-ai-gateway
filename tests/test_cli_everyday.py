@@ -242,6 +242,13 @@ def test_models_command(monkeypatch, capsys):
     assert rec.calls[0][1]["headers"]["Authorization"] == "Bearer k"
 
 
+def test_doctor_reports_and_fails_when_gateway_is_down(monkeypatch, capsys):
+    monkeypatch.setattr(requests, "get", Recorder([requests.ConnectionError("down")]))
+    assert main(["doctor"]) == 1
+    out = capsys.readouterr().out
+    assert "[FAIL] gateway health" in out and "[ok  ] baalebos-ai" in out and "docker (agent sandbox)" in out
+
+
 @pytest.mark.parametrize("shell, marker", [("bash", "complete -o default"), ("zsh", "compdef"),
                                            ("fish", "complete -c ai")])
 def test_completion_scripts(capsys, shell, marker):

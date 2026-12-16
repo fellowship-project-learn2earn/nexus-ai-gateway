@@ -29,6 +29,12 @@ jobs:
         run: ruff check .
       - name: Check the minimum supported Python version
         run: vermin --target=3.9- --no-tips --violations baalebos_ai
+      # Docker Hub refuses anonymous pulls from shared runners at times ("toomanyrequests"). The sandbox tests'
+      # image comes from Google's public Docker Hub mirror instead; tagged locally, the sandbox uses it as is.
+      - name: Fetch the sandbox test image (Docker Hub mirror)
+        run: |
+          docker pull mirror.gcr.io/library/alpine:3.20
+          docker tag mirror.gcr.io/library/alpine:3.20 alpine:3.20
       - name: Tests
         run: pytest -q
       - name: Build and check the distribution
@@ -75,7 +81,7 @@ jobs:
     runs-on: ubuntu-24.04
     services:
       postgres:
-        image: postgres:16
+        image: mirror.gcr.io/library/postgres:16   # Docker Hub's postgres:16, via Google's public mirror
         env:
           POSTGRES_PASSWORD: postgres
         ports: ["5432:5432"]
@@ -105,7 +111,10 @@ jobs:
         working-directory: gateway
         run: pytest -q -rs
       - name: Docker image builds
-        run: docker build -f gateway/Dockerfile -t nexus-gateway:ci .
+        run: |
+          docker pull mirror.gcr.io/library/python:3.12-slim
+          docker tag mirror.gcr.io/library/python:3.12-slim python:3.12-slim
+          docker build -f gateway/Dockerfile -t nexus-gateway:ci .
 
   # Single gate. Named "build" because the previous workflow's job had that name, so a branch-protection
   # rule requiring it keeps working. `always()` makes a failed dependency fail this job instead of skipping it.

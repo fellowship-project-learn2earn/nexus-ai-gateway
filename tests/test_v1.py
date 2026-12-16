@@ -409,3 +409,86 @@ def test_cli_keeps_the_partial_answer_when_the_stream_breaks(cli, capsys):
     assert main(["hi"]) == 1
     captured = capsys.readouterr()
     assert captured.out == "\nso far\n\n" and "provider died" in captured.err
+
+
+# ---- complete() and list_models(): the raw completion for agents ---------------------------------------
+TOOLS = [{"type": "function", "function": {"name": "read_file", "parameters": {"type": "object"}}}]
+
+
+def tool_call_completion():
+    body = completion(None)._body
+    body["choices"][0]["message"]["tool_calls"] = [
+        {"id": "c1", "type": "function", "function": {"name": "read_file", "arguments": '{"path": "a.py"}'}}]
+    body["choices"][0]["finish_reason"] = "tool_calls"
+    return FakeResponse(200, body)
+
+
+def test_complete_returns_the_raw_completion_with_tools(route):
+    r = route({V1: [tool_call_completion()]})
+    msgs = [{"role": "user", "content": "read a.py"}]
+    out = BaalebosAI(API, "k").complete(msgs, tools=TOOLS, tool_choice="auto", temperature=0.2, max_tokens=100)
+    assert out["choices"][0]["message"]["tool_calls"][0]["function"]["name"] == "read_file"
+    assert r.body() == {"model": "auto", "messages": msgs, "tools": TOOLS, "tool_choice": "auto",
+                        "temperature": 0.2, "max_tokens": 100}
+
+
+def test_complete_rejects_unknown_options_and_empty_messages():
+    client = BaalebosAI(API, "k", api_style="v1")
+    with pytest.raises(BaalebosConfigError, match="frequency"):
+        client.complete([{"role": "user", "content": "x"}], frequency=1)
+    with pytest.raises(BaalebosConfigError):
+        client.complete([])
+
+
+def test_complete_needs_v1(route):
+    with pytest.raises(BaalebosConfigError, match="/v1"):
+        BaalebosAI(API, "k", api_style="legacy").complete([{"role": "user", "content": "x"}])
+    route({V1: [N8N_404]})
+    with pytest.raises(BaalebosConfigError, match="/v1"):
+        BaalebosAI(API, "k").complete([{"role": "user", "content": "x"}])
+
+
+def test_unsupported_feature_error_carries_its_code(route):
+    route({V1: [FakeResponse(400, {"error": {"message": "no provider supports tools", "type": "invalid_request_error",
+                                             "code": "unsupported_feature"}})]})
+    with pytest.raises(BaalebosRequestError) as e:
+        BaalebosAI(API, "k").complete([{"role": "user", "content": "x"}], tools=TOOLS)
+    assert e.value.code == "unsupported_feature" and e.value.status_code == 400
+
+
+def test_list_models(monkeypatch):
+    calls = []
+
+    def get(url, **kw):
+        calls.append((url, kw))
+        return FakeResponse(200, {"object": "list", "data": [{"id": "auto"}, {"id": "groq-llama-3.3-70b"}]})
+
+    monkeypatch.setattr(requests, "get", get)
+    assert [m["id"] for m in BaalebosAI(API, "k").list_models()] == ["auto", "groq-llama-3.3-70b"]
+    assert calls[0][0] == "https://gw.test/v1/models"
+    assert calls[0][1]["headers"] == {"Authorization": "Bearer k"}
+
+
+def test_async_complete_and_list_models():
+    def handler(request):
+        if request.method == "GET":
+            assert request.url == "https://gw.test/v1/models"
+            return httpx.Response(200, json={"data": [{"id": "auto"}]})
+        assert json.loads(request.content)["tools"] == TOOLS
+        return httpx.Response(200, json=tool_call_completion()._body)
+
+    async def go():
+        async with make_async(handler)[0] as client:
+            done = await client.complete([{"role": "user", "content": "x"}], tools=TOOLS)
+            return done["choices"][0]["finish_reason"], await client.list_models()
+
+    assert asyncio.run(go()) == ("tool_calls", [{"id": "auto"}])
+
+
+def test_async_complete_needs_v1():
+    async def go():
+        async with make_async(lambda r: httpx.Response(500), api_style="legacy")[0] as client:
+            await client.complete([{"role": "user", "content": "x"}])
+
+    with pytest.raises(BaalebosConfigError):
+        asyncio.run(go())

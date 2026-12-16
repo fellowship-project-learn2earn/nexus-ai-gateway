@@ -1,6 +1,6 @@
 # @baalebos/ai
 
-TypeScript/JavaScript client for the **Baalebos AI gateway**. It behaves the same as the Python SDK (1.2):
+TypeScript/JavaScript client for the **Baalebos AI gateway**. It behaves the same as the Python SDK (1.3):
 no key to set up, streaming, structured output, automatic failover between free providers, and the same error
 types. It works in Node.js 18+ and in browsers, and needs nothing but the global `fetch`.
 
@@ -94,6 +94,31 @@ No provider is guaranteed to obey "return only JSON". So `chatJson` puts your in
 pulls the JSON object out of the answer leniently, whether it is bare, in a code fence or surrounded by chatter. If
 it still finds no valid object, it asks again (`maxAttempts`, default 2).
 
+**Tool calling (agents)**: `complete()` sends a conversation to `/v1` with OpenAI options (`tools`, `tool_choice`,
+`response_format`, `max_tokens`, `stop`, `top_p`, `seed`) and returns the untouched `chat.completion` object:
+
+```ts
+import type { Message, Tool } from "@baalebos/ai";
+
+const tools: Tool[] = [{ type: "function", function: {
+  name: "get_weather", description: "Current weather for a city",
+  parameters: { type: "object", properties: { city: { type: "string" } }, required: ["city"] } } }];
+const messages: Message[] = [{ role: "user", content: "Weather in Lagos?" }];
+
+const done = await client.complete(messages, { tools, tool_choice: "auto" });
+for (const call of done.choices[0].message.tool_calls ?? []) {
+  const args = JSON.parse(call.function.arguments);
+  messages.push(done.choices[0].message, { role: "tool", tool_call_id: call.id, content: await weather(args.city) });
+}
+```
+
+The gateway sends tool requests only to providers that support them. If none of the selected models can, it answers
+400 and `complete()` throws a `BaalebosRequestError` whose `code` is `'unsupported_feature'`. `complete()` needs the
+`/v1` API: on a gateway that serves only the legacy one it throws `BaalebosConfigError`.
+
+**Models**: `await client.listModels()` lists what the gateway offers (`GET /v1/models`, not counted against your
+quota).
+
 **Health** needs no key: `await client.status()`, or `checkStatus(apiUrl)`.
 
 ## Keys
@@ -124,7 +149,7 @@ The same types as the Python SDK, all subclasses of `BaalebosError`:
 | Error | When |
 |---|---|
 | `BaalebosConfigError` | bad configuration: a malformed URL, an unknown `apiStyle`, a prompt and `messages` together |
-| `BaalebosAPIError` | the gateway answered with an error status (`.status`, also `.statusCode`). The types below are subclasses. |
+| `BaalebosAPIError` | the gateway answered with an error status (`.status`, also `.statusCode`; `.code` holds the `/v1` error code, e.g. `unsupported_feature`). The types below are subclasses. |
 | ├ `BaalebosAuthError` | 401: the key was rejected, or no key could be registered |
 | ├ `BaalebosRateLimitError` | 429: a daily limit was reached (it resets at 00:00 UTC) |
 | ├ `BaalebosRequestError` | 400/413/422, or an unknown model: the request itself was wrong |

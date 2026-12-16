@@ -466,3 +466,53 @@ test('extractJson handles fences, chatter and unrelated braces', () => {
   assert.throws(() => sdk.extractJson('[1, 2]'), BaalebosStructuredOutputError);
   assert.throws(() => sdk.extractJson('  '), BaalebosStructuredOutputError);
 });
+
+// ---- complete() and listModels(): the raw completion for agents ---------------------------------------
+const TOOLS = [{ type: 'function', function: { name: 'read_file', parameters: { type: 'object', properties: {} } } }];
+const toolCall = () => json(200, {
+  id: 'c2', object: 'chat.completion', model: 'groq-llama',
+  choices: [{ index: 0, finish_reason: 'tool_calls', message: { role: 'assistant', content: null, tool_calls: [
+    { id: 't1', type: 'function', function: { name: 'read_file', arguments: '{"path":"a.py"}' } }] } }],
+});
+
+test('complete passes tools through and returns the untouched completion', async () => {
+  const gw = gateway({ [V1]: () => toolCall() });
+  const client = new BaalebosAI({ apiUrl: GW, apiKey: 'k', fetch: gw.fetch });
+  const messages = [{ role: 'user', content: 'read a.py' }];
+  const done = await client.complete(messages, { tools: TOOLS, tool_choice: 'auto', max_tokens: 50 });
+  assert.equal(done.choices[0].message.tool_calls[0].function.name, 'read_file');
+  assert.deepEqual(gw.calls[0].body, { model: 'auto', messages, tools: TOOLS, tool_choice: 'auto', max_tokens: 50 });
+  assert.equal(gw.calls[0].headers.Authorization, 'Bearer k');
+});
+
+test('complete validates its input and needs /v1', async () => {
+  const client = new BaalebosAI({ apiUrl: GW, apiKey: 'k', fetch: gateway().fetch });
+  await assert.rejects(client.complete([]), BaalebosConfigError);
+  await assert.rejects(client.complete([{ role: 'user', content: 'x' }], { frequency: 1 }), /frequency/);
+  const legacy = new BaalebosAI({ apiUrl: GW, apiKey: 'k', apiStyle: 'legacy', fetch: gateway().fetch });
+  await assert.rejects(legacy.complete([{ role: 'user', content: 'x' }]), /\/v1/);
+  const n8n = gateway({ [V1]: () => json(404, { code: 404, message: 'webhook not registered' }) });
+  const auto = new BaalebosAI({ apiUrl: GW, apiKey: 'k', fetch: n8n.fetch });
+  await assert.rejects(auto.complete([{ role: 'user', content: 'x' }]), BaalebosConfigError);
+});
+
+test('errors carry the /v1 error code', async () => {
+  const gw = gateway({ [V1]: () => json(400, { error: { message: 'no tools here', code: 'unsupported_feature' } }) });
+  const client = new BaalebosAI({ apiUrl: GW, apiKey: 'k', fetch: gw.fetch });
+  await assert.rejects(client.complete([{ role: 'user', content: 'x' }], { tools: TOOLS }), (err) => {
+    assert.ok(err instanceof BaalebosRequestError);
+    assert.equal(err.code, 'unsupported_feature');
+    assert.equal(err.status, 400);
+    return true;
+  });
+});
+
+test('listModels reads GET /v1/models with the key', async () => {
+  const gw = gateway({ [`${GW}/v1/models`]: () => json(200, { object: 'list', data: [{ id: 'auto' }, { id: 'groq-llama' }] }) });
+  const client = new BaalebosAI({ apiUrl: GW, apiKey: 'k', fetch: gw.fetch });
+  assert.deepEqual((await client.listModels()).map((m) => m.id), ['auto', 'groq-llama']);
+  assert.equal(gw.calls[0].method, 'GET');
+  assert.equal(gw.calls[0].headers.Authorization, 'Bearer k');
+  const down = new BaalebosAI({ apiUrl: GW, apiKey: 'k', fetch: gateway({ [`${GW}/v1/models`]: () => json(503, {}) }).fetch });
+  await assert.rejects(down.listModels(), BaalebosUnavailableError);
+});

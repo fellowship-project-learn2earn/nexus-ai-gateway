@@ -13,6 +13,7 @@ written to the config file.
 from __future__ import annotations
 
 import os
+import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterator, List, Optional
 
@@ -28,8 +29,11 @@ from .exceptions import (
     describe_network_error,
 )
 
-__all__ = ["Backend", "DirectBackend", "FallbackBackend", "GatewayBackend", "Options", "build_backend",
-           "text_of"]
+__all__ = ["Backend", "DirectBackend", "FallbackBackend", "GatewayBackend", "Options", "active_profile",
+           "build_backend", "text_of"]
+
+_RETRY_STATUSES = (502, 503, 504)
+_sleep = time.sleep  # indirection so tests don't wait
 
 # errors that mean "this backend can't serve you right now; another one might"
 SWITCHABLE = (BaalebosRateLimitError, BaalebosUnavailableError, BaalebosConnectionError)
@@ -103,26 +107,28 @@ class GatewayBackend(Backend):
 class DirectBackend(Backend):
     """Any OpenAI-compatible /chat/completions endpoint, called directly (no gateway, no quota of ours)."""
 
-    def __init__(self, name: str, base_url: str, model: str, api_key_env: Optional[str] = None,
-                 temperature: Optional[float] = 0.7, timeout: float = 120.0):
+    def __init__(self, name: str, base_url: str, model: str, api_key_env: Any = None,
+                 temperature: Optional[float] = 0.7, timeout: float = 120.0, max_retries: int = 2):
         if not model:
             raise BaalebosConfigError(f"Profile '{name}' points at {base_url} and needs a model "
                                       f"(`ai config set profiles.{name}.model <model>`).")
         self.name = name
         self.url = base_url.rstrip("/") + "/chat/completions"
         self.model = model
-        self.key_env = api_key_env
+        # one variable name, or several (the first that is set wins)
+        self.key_envs: List[str] = [api_key_env] if isinstance(api_key_env, str) else list(api_key_env or [])
         self.temperature = temperature
         self.timeout = timeout
+        self.max_retries = max_retries
         self._http = requests.Session()
 
     def _headers(self) -> Dict[str, str]:
         headers = {"Content-Type": "application/json"}
-        if self.key_env:
-            key = os.getenv(self.key_env)
+        if self.key_envs:
+            key = next((os.getenv(e) for e in self.key_envs if os.getenv(e)), None)
             if not key:
-                raise BaalebosConfigError(
-                    f"Profile '{self.name}' reads its key from ${self.key_env}, which is not set.")
+                names = " or ".join(f"${e}" for e in self.key_envs)
+                raise BaalebosConfigError(f"Profile '{self.name}' reads its key from {names}, which is not set.")
             headers["Authorization"] = f"Bearer {key}"
         return headers
 
@@ -130,10 +136,22 @@ class DirectBackend(Backend):
         body = {"model": self.model, **body}
         if self.temperature is not None and "temperature" not in body:
             body["temperature"] = self.temperature
-        try:
-            resp = self._http.post(self.url, json=body, headers=self._headers(), timeout=self.timeout, stream=stream)
-        except requests.RequestException as exc:
-            raise BaalebosConnectionError(f"Could not reach {self.url}: {describe_network_error(exc)}") from exc
+        headers = self._headers()
+        for attempt in range(self.max_retries + 1):
+            if attempt:
+                _sleep(0.5 * 2 ** (attempt - 1))
+            try:
+                resp = self._http.post(self.url, json=body, headers=headers, timeout=self.timeout, stream=stream)
+            except requests.Timeout as exc:  # never replayed: the request may have been served (and billed)
+                raise BaalebosConnectionError(f"{self.url} timed out: {describe_network_error(exc)}") from exc
+            except requests.RequestException as exc:
+                if attempt < self.max_retries:
+                    continue
+                raise BaalebosConnectionError(f"Could not reach {self.url}: {describe_network_error(exc)}") from exc
+            if resp.status_code in _RETRY_STATUSES and attempt < self.max_retries:
+                resp.close()
+                continue
+            break
         if resp.status_code != 200:
             data = _json_or_none(resp)
             _raise_for_status(resp.status_code, _message_from(data, resp.text), self.url, data)
@@ -157,6 +175,17 @@ class DirectBackend(Backend):
         if not isinstance(data, dict):
             raise BaalebosUnavailableError(f"{self.url} returned a non-JSON response.", 200)
         return data
+
+    def list_models(self) -> List[dict]:
+        url = self.url[: -len("/chat/completions")] + "/models"
+        try:
+            resp = self._http.get(url, headers=self._headers(), timeout=min(self.timeout, 15.0))
+        except requests.RequestException as exc:
+            raise BaalebosConnectionError(f"Could not reach {url}: {describe_network_error(exc)}") from exc
+        data = _json_or_none(resp)
+        if resp.status_code != 200:
+            _raise_for_status(resp.status_code, _message_from(data, resp.text), url, data)
+        return list((data or {}).get("data") or [])
 
     def close(self) -> None:
         self._http.close()
@@ -216,18 +245,45 @@ class FallbackBackend(Backend):
             b.close()
 
 
-def _profile_backend(cfg: Config, name: str, profile: Dict[str, Any], opts: Options) -> Backend:
-    if profile.get("base_url"):
-        return DirectBackend(name, str(profile["base_url"]), str(profile.get("model") or opts.model or ""),
-                             profile.get("api_key_env"), profile.get("temperature", opts.temperature))
+def active_profile(cfg: Config, flag: Optional[str] = None) -> Optional[str]:
+    """The profile in effect: -p, then $BAALEBOS_PROFILE, then defaults.profile. None (or "gateway") means the
+    shared gateway."""
+    name = flag or os.getenv("BAALEBOS_PROFILE") or cfg.default("profile") or None
+    return None if name in (None, "", "gateway") else name
+
+
+def _single(cfg: Config, name: str, profile: Dict[str, Any], opts: Options) -> Backend:
+    """One profile as one backend (its own `fallback`/`chain` are not followed here)."""
+    from .providers import PROVIDERS
+
+    preset = PROVIDERS.get(str(profile.get("provider") or ""))
+    if profile.get("provider") and preset is None:
+        raise BaalebosConfigError(f"Profile '{name}': unknown provider '{profile['provider']}' "
+                                  f"(built in: {', '.join(PROVIDERS)}).")
+    base_url = profile.get("base_url") or (preset.base_url if preset else None)
+    if base_url:
+        model = profile.get("model") or (preset.model if preset else None) or opts.model or ""
+        if model == "auto" and preset:
+            model = preset.model
+        key_env = profile.get("api_key_env") or (preset.key_env if preset else None)
+        return DirectBackend(name, str(base_url), str(model), key_env, profile.get("temperature", opts.temperature))
     return GatewayBackend(opts, name=name)
 
 
 def build_backend(cfg: Config, opts: Options, profile_name: Optional[str] = None,
                   on_switch: Optional[Callable[[Backend, Backend, Exception], None]] = None) -> Backend:
-    """The backend for these options: the gateway, or the named profile followed by its `fallback` chain."""
-    if not profile_name:
+    """The backend for these options: the gateway; a profile (or built-in provider) followed by its `fallback`
+    chain; or a profile with `chain = [...]`, which tries each named profile in turn."""
+    if not profile_name or profile_name == "gateway":
         return GatewayBackend(opts)
+    first = cfg.profile(profile_name)
+    if first.get("chain"):
+        names = [str(n) for n in first["chain"]]
+        if profile_name in names:
+            raise BaalebosConfigError(f"Profile '{profile_name}' lists itself in its chain.")
+        chain = [GatewayBackend(opts, name="gateway") if n == "gateway" else _single(cfg, n, cfg.profile(n), opts)
+                 for n in names]
+        return chain[0] if len(chain) == 1 else FallbackBackend(chain, on_switch)
     chain: List[Backend] = []
     seen = set()
     name: Optional[str] = profile_name
@@ -239,6 +295,6 @@ def build_backend(cfg: Config, opts: Options, profile_name: Optional[str] = None
             chain.append(GatewayBackend(opts, name="gateway"))
             break
         profile = cfg.profile(name)
-        chain.append(_profile_backend(cfg, name, profile, opts))
+        chain.append(_single(cfg, name, profile, opts))
         name = profile.get("fallback")
     return chain[0] if len(chain) == 1 else FallbackBackend(chain, on_switch)

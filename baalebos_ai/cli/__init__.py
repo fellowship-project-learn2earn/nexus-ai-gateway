@@ -41,7 +41,7 @@ from .common import (
     system_messages,
 )
 
-COMMANDS = ("chat", "agent", "config", "history", "models", "mcp", "doctor", "completion")
+COMMANDS = ("chat", "agent", "setup", "config", "history", "models", "mcp", "doctor", "completion")
 
 __all__ = ["main", "build_parser", "COMMANDS"]
 
@@ -190,6 +190,9 @@ def _main(argv: Optional[List[str]]) -> int:
         if command == "agent":
             from .agent import main as agent_main
             return agent_main(rest)
+        if command == "setup":
+            from .setup import main as setup_main
+            return setup_main(rest)
         if command == "mcp":
             from .mcp import main as mcp_main
             return mcp_main(rest)

@@ -71,6 +71,10 @@ class Store:
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA foreign_keys = ON")
         self._db.executescript(_SCHEMA)
+        columns = {r["name"] for r in self._db.execute("PRAGMA table_info(sessions)")}
+        if "meta" not in columns:  # added in 1.4.0 (checkpoints); older files are upgraded in place
+            with self._db:
+                self._db.execute("ALTER TABLE sessions ADD COLUMN meta TEXT NOT NULL DEFAULT '{}'")
         if new:
             try:
                 os.chmod(self.path, 0o600)  # conversations are private
@@ -127,6 +131,30 @@ class Store:
     def rename(self, session_id: int, title: str) -> None:
         with self._db:
             self._db.execute("UPDATE sessions SET title = ? WHERE id = ?", (_title(title), session_id))
+
+    # ---- per-session metadata (e.g. the agent's checkpoint) ----
+    def meta(self, session_id: int) -> Dict[str, Any]:
+        row = self._db.execute("SELECT meta FROM sessions WHERE id = ?", (session_id,)).fetchone()
+        try:
+            return dict(json.loads(row["meta"] or "{}")) if row else {}
+        except ValueError:
+            return {}
+
+    def set_meta(self, session_id: int, **values: Any) -> None:
+        merged = {**self.meta(session_id), **values}
+        with self._db:
+            self._db.execute("UPDATE sessions SET meta = ? WHERE id = ?", (json.dumps(merged), session_id))
+
+    def find(self, kind: str, cwd: str, meta_key: str) -> Optional[Session]:
+        """The newest session of this kind, started in cwd, whose metadata has meta_key."""
+        for row in self._db.execute("SELECT id, meta FROM sessions WHERE kind = ? AND cwd = ? ORDER BY id DESC",
+                                    (kind, cwd)):
+            try:
+                if meta_key in json.loads(row["meta"] or "{}"):
+                    return self.get(row["id"])
+            except ValueError:
+                continue
+        return None
 
     # ---- messages ----
     def append(self, session_id: int, *messages: Dict[str, Any]) -> None:

@@ -59,6 +59,7 @@ DEFAULTS: Dict[str, Any] = {
     "stream": True,
     "render": "auto",
     "history": True,
+    "profile": "",
 }
 AGENT_DEFAULTS: Dict[str, Any] = {
     "max_steps": 25,
@@ -69,9 +70,11 @@ AGENT_DEFAULTS: Dict[str, Any] = {
     "network": False,
     "allow": [],
     "command_timeout": 120,
+    "context_chars": 120_000,
+    "retries": 2,
 }
-PROFILE_KEYS = ("model", "models", "mode", "system", "temperature", "render", "base_url", "api_key_env", "fallback",
-                "api")
+PROFILE_KEYS = ("provider", "model", "models", "mode", "system", "temperature", "render", "base_url", "api_key_env",
+                "fallback", "chain", "api")
 MCP_SERVER_KEYS = ("command", "env", "cwd", "trust", "timeout")
 
 # key paths `ai config set` accepts; <name> matches any single profile/server name
@@ -171,12 +174,21 @@ class Config:
         return (self.data.get("agent") or {}).get(key, AGENT_DEFAULTS.get(key))
 
     def profile(self, name: str) -> Dict[str, Any]:
+        """A profile from the file; otherwise a built-in provider preset (``groq``, ``ollama``, ...) used as is,
+        or ``gateway`` (the shared gateway, no overrides)."""
+        from .providers import PROVIDERS
+
         profiles = self.data.get("profiles") or {}
-        if name not in profiles:
-            known = ", ".join(sorted(profiles)) or "none defined"
-            raise BaalebosConfigError(f"No profile named '{name}' (profiles: {known}). "
-                                      f"Create one with `ai config set profiles.{name}.model <model>`.")
-        return dict(profiles[name])
+        if name in profiles:
+            return dict(profiles[name])
+        if name in PROVIDERS:
+            return {"provider": name}
+        if name == "gateway":
+            return {}
+        known = ", ".join(sorted(profiles)) or "none defined"
+        raise BaalebosConfigError(f"No profile named '{name}' (profiles: {known}; built-in providers: "
+                                  f"{', '.join(PROVIDERS)}, gateway). Run `ai setup`, or create one with "
+                                  f"`ai config set profiles.{name}.provider groq`.")
 
     def profiles(self) -> Dict[str, Dict[str, Any]]:
         return {k: dict(v) for k, v in (self.data.get("profiles") or {}).items()}

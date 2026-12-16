@@ -14,17 +14,25 @@ lets go of it when that provider is rate-limited or down.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import platform
+import re
+import time
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, ContextManager, Dict, List, Optional
 
-from ..exceptions import BaalebosConfigError, BaalebosRequestError, BaalebosStructuredOutputError
+from ..exceptions import (
+    BaalebosAPIError,
+    BaalebosConfigError,
+    BaalebosRequestError,
+    BaalebosStructuredOutputError,
+)
 from ..profiles import SWITCHABLE, Backend, GatewayBackend, text_of
 from ..structured import extract_json
 from .tools import READ_ONLY, Toolbox
 
-__all__ = ["Agent", "AgentResult", "SYSTEM_PROMPT", "strip_private"]
+__all__ = ["Agent", "AgentResult", "SYSTEM_PROMPT", "fit_messages", "strip_private"]
 
 KEEP_FULL_TURNS = 4
 COMPACT_CHARS = 400
@@ -32,7 +40,8 @@ COMPACT_CHARS = 400
 SYSTEM_PROMPT = """You are a careful coding agent working in the user's project at {root} ({os}).
 You act through tools. Work in small, verifiable steps:
 1. Understand: list, search and read the relevant files before changing anything.
-2. Change: make focused edits with edit_file (exact text, enough context to be unique) or write_file.
+2. Change: make focused edits with edit_file (exact text, enough context to be unique), apply_patch (a unified
+   diff, for several changes at once) or write_file (new files).
 3. Verify: run the project's tests, linters or build with run_command, and fix what fails.
 4. Finish: reply WITHOUT calling a tool, with a short summary of what you changed and how you verified it.
 Rules:
@@ -55,7 +64,8 @@ class AgentResult:
     steps: int = 0
     requests: int = 0
     tokens: int = 0
-    stopped: str = ""          # why it stopped early, if it did ("max_steps", "max_requests", ...)
+    stopped: str = ""          # why it stopped early, if it did ("max_steps", "max_requests", "provider_error", ...)
+    error: str = ""            # the provider error behind stopped == "provider_error"
     protocol: str = "native"
     model: Optional[str] = None
     messages: List[dict] = field(default_factory=list)
@@ -66,8 +76,14 @@ class Agent:
                  max_tokens: int = 0, protocol: str = "auto", where: str = "on this machine", network: str = "on",
                  on_step: Optional[Callable[[str, str], None]] = None,
                  on_messages: Optional[Callable[[List[dict]], None]] = None,
-                 confirm_continue: Optional[Callable[[], bool]] = None):
+                 confirm_continue: Optional[Callable[[], bool]] = None, retries: int = 2,
+                 context_chars: int = 120_000, sleep: Callable[[float], None] = time.sleep,
+                 busy: Optional[Callable[[], ContextManager[Any]]] = None):
         self.backend = backend
+        self.busy = busy or contextlib.nullcontext  # e.g. a spinner shown while the model thinks
+        self.retries = max(0, retries)
+        self.context_chars = context_chars
+        self.sleep = sleep
         self.toolbox = toolbox
         self.max_steps, self.max_requests, self.max_tokens = max_steps, max_requests, max_tokens
         self.protocol = "native" if protocol == "auto" else protocol
@@ -95,6 +111,7 @@ class Agent:
         if self.result.requests >= self.max_requests:
             raise _Stop("max_requests")
         self.result.requests += 1
+        messages = fit_messages(messages, self.context_chars)
         if self.protocol == "json":
             text = self.backend.chat(_as_text_protocol(strip_private(messages)))
             return {"choices": [{"message": {"role": "assistant", "content": text}}], "model": None}
@@ -112,6 +129,29 @@ class Agent:
             return self.backend.complete(strip_private(messages), **options)
 
     def _call(self, messages: List[dict]) -> Dict[str, Any]:
+        """One model call, retried when the provider is briefly unavailable, and once with a smaller context
+        when the model says the request is too long."""
+        attempt, shrunk = 0, False
+        while True:
+            try:
+                with self.busy():
+                    return self._call_once(messages)
+            except SWITCHABLE as exc:
+                if attempt >= self.retries:
+                    self.result.error = str(exc)
+                    raise _Stop("provider_error") from None
+                attempt += 1
+                delay = min(30.0, float(getattr(exc, "retry_after", None) or 2.0 * 2 ** (attempt - 1)))
+                self.on_step("note", f"{exc} — retrying in {delay:.0f}s ({attempt}/{self.retries})")
+                self.sleep(delay)
+            except BaalebosAPIError as exc:
+                if shrunk or not _context_overflow(exc):
+                    raise
+                shrunk = True
+                self.context_chars = max(8_000, self.context_chars // 2)
+                self.on_step("note", "The request was too long for the model; sending fewer earlier steps")
+
+    def _call_once(self, messages: List[dict]) -> Dict[str, Any]:
         try:
             completion = self._complete(messages)
         except (BaalebosRequestError, BaalebosConfigError) as exc:
@@ -156,6 +196,9 @@ class Agent:
         except _Stop as stop:
             self.result.stopped = stop.reason
             self.on_messages(messages)
+        except BaseException:
+            self.on_messages(messages)  # keep what was done, whatever stopped the run
+            raise
         self.result.protocol = self.protocol
         return self.result
 
@@ -252,6 +295,68 @@ def _compact(messages: List[dict]) -> None:
             m["content"] = content[:COMPACT_CHARS] + f"\n[... compacted: {len(content) - COMPACT_CHARS:,} " \
                                                      "characters of an earlier result ...]"
             m["_compacted"] = True
+
+
+_OVERFLOW = re.compile(r"context.{0,20}(length|window)|maximum context|too many tokens|prompt is too long|"
+                       r"reduce the length|request too large", re.I)
+
+
+def _context_overflow(exc: Exception) -> bool:
+    return getattr(exc, "code", None) == "context_length_exceeded" or bool(_OVERFLOW.search(str(exc)))
+
+
+def _size(m: dict) -> int:
+    return len(str(m.get("content") or "")) + (len(json.dumps(m["tool_calls"])) if m.get("tool_calls") else 0)
+
+
+def _is_followup(m: dict) -> bool:
+    """A user message the loop wrote (a JSON-protocol tool result or format reminder), not the user's."""
+    content = str(m.get("content") or "")
+    return m.get("role") == "user" and (content.startswith("Result of ") or content.startswith("Reply with one JSON"))
+
+
+def fit_messages(messages: List[dict], limit: int) -> List[dict]:
+    """What to send so the request stays under `limit` characters. The transcript itself is not changed.
+
+    First every tool result before the latest assistant turn is cut short; then whole steps (an assistant
+    message with its tool results) are left out, oldest first. The system prompt, the first request and the
+    latest request are always kept, and a note tells the model that steps were left out."""
+    if not limit or sum(_size(m) for m in messages) <= limit:
+        return messages
+    last_assistant = max((i for i, m in enumerate(messages) if m.get("role") == "assistant"), default=len(messages))
+    out = []
+    for i, m in enumerate(messages):
+        content = m.get("content")
+        is_result = m.get("role") == "tool" or _is_followup(m)
+        if i < last_assistant and is_result and isinstance(content, str) and len(content) > 200:
+            m = {**m, "content": content[:200] + f"\n[... {len(content) - 200:,} characters left out ...]"}
+        out.append(m)
+    if sum(_size(m) for m in out) <= limit:
+        return out
+    users = [i for i, m in enumerate(out) if m.get("role") == "user" and not _is_followup(m)]
+    protected = {0, *users[:1], *users[-1:]}
+    groups: List[List[int]] = []
+    for i in range(1, len(out)):
+        if groups and (out[i].get("role") == "tool" or _is_followup(out[i])):
+            groups[-1].append(i)
+        else:
+            groups.append([i])
+    total = sum(_size(m) for m in out)
+    dropped = set()
+    for group in groups[:-1]:  # the newest step always stays
+        if total <= limit:
+            break
+        if protected & set(group):
+            continue
+        dropped.update(group)
+        total -= sum(_size(out[i]) for i in group)
+    if not dropped:
+        return out
+    note = {"role": "user", "content": f"[{len(dropped)} earlier messages were left out to fit the model's context "
+                                       "window. Read files again if you need their current content.]"}
+    kept = [m for i, m in enumerate(out) if i not in dropped]
+    first_user = next((k for k, m in enumerate(kept) if m.get("role") == "user"), 0)
+    return kept[:first_user + 1] + [note] + kept[first_user + 1:]
 
 
 def _as_text_protocol(messages: List[dict]) -> List[dict]:

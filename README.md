@@ -28,9 +28,16 @@ ai --status                                    # is the gateway up?
 Output is plain text (no colour codes) when piped, so `ai ... | less` or `> file` work as expected. With
 `pip install "baalebos-ai[cli]"` it is rendered as Markdown on a terminal.
 
-**An everyday developer tool** ([docs/CLI.md](docs/CLI.md)):
+**An everyday developer tool** ([docs/CLI.md](docs/CLI.md)). It works with the shared gateway, and also without
+it: `ai setup` finds your provider keys (Groq, Gemini, Mistral, OpenRouter, Cerebras, OpenAI) and a local Ollama,
+and chains them as the default.
 
 ```bash
+ai setup                                                      # detect, test and save the models you can use
+ai commit                                                     # a commit message for the staged diff, then commit
+ai review --base main                                         # review a branch: findings by severity, file:line
+ai explain Store.trim                                         # explain a file, range, symbol or piped error
+ai test-fix                                                   # run the tests; the agent fixes failures, then re-checks
 ai "why does @tests/test_api.py:120-160 fail?" < pytest.log   # @file references attach files (and line ranges)
 ai --diff "write a commit message for this"                   # attach the staged diff; --tree: the file list
 ai -c "and how would I test that?"                            # continue the last conversation
@@ -42,11 +49,15 @@ ai models   |   ai doctor   |   ai history   |   ai config set defaults.model mi
 
 **A coding agent** ([docs/AGENT.md](docs/AGENT.md)): it reads and edits your project and runs your tests, asking
 before each edit and command, with commands in a locked-down Docker sandbox (no network) when Docker is available.
-It can also use tools from MCP servers.
+It can also use tools from MCP servers, plan before acting, and undo a run. `ai eval` measures it on 15 built-in
+tasks ([docs/EVALS.md](docs/EVALS.md)).
 
 ```bash
 ai agent "make the failing test in tests/test_dates.py pass"
 ai agent --sandbox --yes "add type hints to utils.py and run mypy"
+ai agent --plan "split config.py into a package"     # read-only plan, then "Execute this plan?"
+ai agent --undo                                      # put the files back as they were before the last run
+ai eval -p groq                                      # pass rate, steps, tokens, tool-call validity
 ```
 
 **Python (synchronous)**

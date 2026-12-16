@@ -149,13 +149,13 @@ def _history(argv: List[str], ui: Renderer) -> int:
 
 # ---- ai models -------------------------------------------------------------------------------------------
 def _models(argv: List[str], ui: Renderer) -> int:
-    p = argparse.ArgumentParser(prog="ai models", description="List the models the gateway offers.")
+    p = argparse.ArgumentParser(prog="ai models", description="List the models the gateway (or a provider) offers.")
+    p.add_argument("-p", "--profile", help="list a profile's or built-in provider's models (e.g. groq, ollama)")
     p.add_argument("--json", action="store_true", help="print the raw list")
     args = p.parse_args(argv)
 
     def go() -> int:
-        with BaalebosAI(api_style="v1") as client:
-            models = client.list_models()
+        models = _models_for(args.profile)
         if args.json:
             print(json.dumps(models, indent=2))
             return EXIT_OK
@@ -163,6 +163,60 @@ def _models(argv: List[str], ui: Renderer) -> int:
             print(m.get("id", "?") + (f"  ({m['owned_by']})" if m.get("owned_by") else ""))
         return EXIT_OK
     return run_safely(ui, go)
+
+
+def _models_for(profile_name):
+    """The model list of the gateway, or of one direct profile (a chain lists its first direct member)."""
+    from ..profiles import DirectBackend, FallbackBackend, Options, build_backend
+
+    if not profile_name or profile_name == "gateway":
+        with BaalebosAI(api_style="v1") as client:
+            return client.list_models()
+    backend = build_backend(config_mod.load(), Options(), profile_name)
+    try:
+        members = backend.backends if isinstance(backend, FallbackBackend) else [backend]
+        direct = next((b for b in members if isinstance(b, DirectBackend)), None)
+        if direct is None:
+            with BaalebosAI(api_style="v1") as client:
+                return client.list_models()
+        return direct.list_models()
+    finally:
+        backend.close()
+
+
+def profile_checks(cfg) -> List[tuple]:
+    """(name, ok, detail) for the active profile and every profile it uses: is its key set?"""
+    from ..profiles import active_profile
+    from ..providers import PROVIDERS
+
+    active = active_profile(cfg)
+    out: List[tuple] = [("active profile", True, active or "gateway (shared, no key needed)")]
+    names = sorted(set(cfg.profiles()) | ({active} if active else set()))
+    for name in names:
+        try:
+            prof = cfg.profile(name)
+        except BaalebosError as exc:
+            out.append((f"profile '{name}'", False, str(exc)))
+            continue
+        if prof.get("chain"):
+            out.append((f"profile '{name}'", True, "chain: " + " -> ".join(map(str, prof["chain"]))))
+            continue
+        preset = PROVIDERS.get(str(prof.get("provider") or ""))
+        if prof.get("provider") and preset is None:
+            out.append((f"profile '{name}'", False, f"unknown provider '{prof['provider']}'"))
+            continue
+        base = prof.get("base_url") or (preset.base_url if preset else "")
+        if not base:
+            out.append((f"profile '{name}'", True, "gateway"))
+            continue
+        envs = prof.get("api_key_env") or (preset.key_env if preset else [])
+        envs = [envs] if isinstance(envs, str) else list(envs)
+        model = prof.get("model") or (preset.model if preset else "?")
+        if envs and not any(os.getenv(e) for e in envs):
+            out.append((f"profile '{name}'", False, f"{model} at {base}: ${' or $'.join(envs)} is not set"))
+        else:
+            out.append((f"profile '{name}'", True, f"{model} at {base}"))
+    return out
 
 
 # ---- ai doctor -------------------------------------------------------------------------------------------
@@ -190,6 +244,7 @@ def doctor_checks() -> List[tuple]:
         cfg = config_mod.load()
         out.append(("config", True, f"{cfg.path}" + ("" if cfg.path.exists() else " (not created yet)")))
         servers = cfg.mcp_servers()
+        out.extend(profile_checks(cfg))
     except BaalebosConfigError as exc:
         out.append(("config", False, str(exc)))
         servers = {}
@@ -217,7 +272,7 @@ def _doctor(argv: List[str], ui: Renderer) -> int:
 
 
 # ---- ai completion ---------------------------------------------------------------------------------------
-_WORDS = "chat agent config history models mcp doctor completion"
+_WORDS = "chat agent setup commit review explain test-fix eval config history models mcp doctor completion"
 _FLAGS = ("-c --continue -x --exec --print -p --profile --model --models --mode -t --temperature -s --system "
           "--diff --tree --no-project --show-context --plain --no-history --no-stream --raw --no-stdin --status "
           "--api --version -h --help")

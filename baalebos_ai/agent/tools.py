@@ -96,6 +96,12 @@ SPECS: List[dict] = [
      "parameters": _schema({"path": _str("file to edit"), "old_text": _str("exact text to replace"),
                             "new_text": _str("replacement text"), "replace_all": {"type": "boolean"}},
                            ["path", "old_text", "new_text"])},
+    {"name": "apply_patch",
+     "description": "Apply a unified diff (as `git diff` or `diff -u` prints it) to one or more files, all or "
+                    "nothing. Best for several changes at once. Use '--- /dev/null' to create a file and "
+                    "'+++ /dev/null' to delete one. Hunks need a few unchanged context lines; line numbers may be "
+                    "approximate.",
+     "parameters": _schema({"patch": _str("the unified diff")}, ["patch"])},
     {"name": "write_file", "description": "Create a file, or overwrite one completely, with the given content.",
      "parameters": _schema({"path": _str("file to write"), "content": _str("the whole new content")},
                            ["path", "content"])},
@@ -129,8 +135,11 @@ def _is_binary(path: Path) -> bool:
 class Toolbox:
     def __init__(self, workspace: Workspace, runner, permissions: Permissions,
                  providers: Optional[List[ToolProvider]] = None, command_timeout: int = 120,
-                 on_event: Optional[Callable[[str, str], None]] = None):
+                 on_event: Optional[Callable[[str, str], None]] = None,
+                 before_write: Optional[Callable[[Path], None]] = None, read_only: bool = False):
         self.ws = workspace
+        self.before_write = before_write or (lambda path: None)  # e.g. a checkpoint saving the old version
+        self.read_only = read_only                                 # --plan: only the READ_ONLY tools
         self.runner = runner
         self.permissions = permissions
         self.providers = providers or []
@@ -139,7 +148,10 @@ class Toolbox:
         self.on_event = on_event or (lambda kind, text: None)
 
     def specs(self) -> List[dict]:
-        tools = [{"type": "function", "function": spec} for spec in SPECS]
+        tools = [{"type": "function", "function": spec} for spec in SPECS
+                 if not self.read_only or spec["name"] in READ_ONLY]
+        if self.read_only:
+            return tools
         for provider in self.providers:
             tools.extend(provider.specs())
         return tools
@@ -157,6 +169,9 @@ class Toolbox:
                 return f"error: the arguments for {name} are not valid JSON"
         if not isinstance(arguments, dict):
             return f"error: the arguments for {name} must be a JSON object"
+        if self.read_only and name not in READ_ONLY:
+            return (f"error: {name} is not available while planning; only reading tools are. Finish the plan, "
+                    "and it can be executed after the user approves it.")
         for provider in self.providers:
             if provider.owns(name):
                 try:
@@ -268,6 +283,7 @@ class Toolbox:
         if not self.permissions.edit(rel, diff):
             self.activity.denied.append(f"{action} {rel}")
             return f"denied: the user did not approve this change to {rel}. Ask them, or try a different approach."
+        self.before_write(p)
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(after, encoding="utf-8")
         delta = after.count("\n") - before.count("\n")
@@ -298,6 +314,56 @@ class Toolbox:
             raise ToolError(f"{path} is a directory")
         before = p.read_text(encoding="utf-8", errors="replace") if p.exists() else ""
         return self._write(p, before, content, "wrote" if p.exists() else "created")
+
+    def _t_apply_patch(self, patch: str) -> str:
+        files = parse_patch(patch)
+        changes = []  # (path, before or None, after or None)
+        for f in files:
+            target = f.new if f.new is not None else f.old
+            p = self.ws.resolve(target)
+            exists = p.is_file()
+            if f.old is None:  # a new file
+                if exists:
+                    raise ToolError(f"{target} already exists; patch it instead of creating it")
+                changes.append((p, None, apply_hunks("", f.hunks, target, f.starts)))
+                continue
+            src = self.ws.resolve(f.old)
+            if not src.is_file():
+                raise ToolError(f"{f.old} does not exist")
+            before = src.read_text(encoding="utf-8")
+            if f.new is None:
+                changes.append((src, before, None))
+                continue
+            after = apply_hunks(before, f.hunks, f.old, f.starts)
+            if src != p:  # a rename
+                changes.append((src, before, None))
+                changes.append((p, None, after))
+            else:
+                changes.append((p, before, after))
+        rels = [self.ws.rel(p) for p, _, _ in changes]
+        diff = "".join("".join(difflib.unified_diff((b or "").splitlines(True), (a or "").splitlines(True),
+                                                    "/dev/null" if b is None else f"a/{r}",
+                                                    "/dev/null" if a is None else f"b/{r}"))
+                       for (_, b, a), r in zip(changes, rels))
+        if not diff:
+            return "the patch changes nothing"
+        label = rels[0] if len(rels) == 1 else f"{len(rels)} files ({', '.join(rels)})"
+        if not self.permissions.edit(label, diff):
+            self.activity.denied.append(f"patch {label}")
+            return f"denied: the user did not approve this patch to {label}. Ask them, or try a different approach."
+        for (p, before, after), rel in zip(changes, rels):
+            self.before_write(p)
+            if after is None:
+                p.unlink()
+            else:
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(after, encoding="utf-8")
+            delta = (after or "").count("\n") - (before or "").count("\n")
+            self.activity.edited[rel] = self.activity.edited.get(rel, 0) + delta
+            self.on_event("edit", rel)
+        summary = ", ".join(f"{r} ({'deleted' if a is None else 'created' if b is None else 'patched'})"
+                            for (_, b, a), r in zip(changes, rels))
+        return f"applied: {summary}"
 
     # ---- commands ----
     def _t_run_command(self, command: str, timeout: Optional[int] = None) -> str:
@@ -330,3 +396,103 @@ class Toolbox:
         if path:
             args += ["--", self.ws.rel(self.ws.resolve(path))]
         return self._git(*args)
+
+
+# ---- unified diffs ------------------------------------------------------------------------------------------
+@dataclass
+class FilePatch:
+    old: Optional[str]                  # None: the file is created
+    new: Optional[str]                  # None: the file is deleted
+    hunks: List[List[str]] = field(default_factory=list)   # lines starting with ' ', '-' or '+'
+    starts: List[int] = field(default_factory=list)        # each hunk's old start line, 0 when unknown
+
+
+_HUNK = re.compile(r"^@@ -(\d+)(?:,\d+)? \+\d+(?:,\d+)? @@")
+
+
+def _patch_path(line: str) -> Optional[str]:
+    path = line[4:].split("\t")[0].strip()
+    if path == "/dev/null":
+        return None
+    if path.startswith('"') and path.endswith('"'):
+        path = path[1:-1]
+    return path[2:] if path[:2] in ("a/", "b/") else path
+
+
+def parse_patch(text: str) -> List[FilePatch]:
+    """The files and hunks of a unified diff. Headers other than ---/+++/@@ (diff --git, index) are ignored."""
+    files: List[FilePatch] = []
+    lines = (text or "").replace("\r\n", "\n").split("\n")
+    i = 0
+    current: Optional[FilePatch] = None
+    while i < len(lines):
+        line = lines[i]
+        if line.startswith("--- ") and i + 1 < len(lines) and lines[i + 1].startswith("+++ "):
+            current = FilePatch(_patch_path(line), _patch_path(lines[i + 1]))
+            files.append(current)
+            i += 2
+            continue
+        m = _HUNK.match(line)
+        if m and current is not None:
+            current.hunks.append([])
+            current.starts.append(int(m.group(1)))
+        elif line.startswith("@@") and current is not None:  # "@@" without numbers: position unknown
+            current.hunks.append([])
+            current.starts.append(0)
+        elif current is not None and current.hunks and line[:1] in (" ", "-", "+"):
+            current.hunks[-1].append(line)
+        elif current is not None and current.hunks and line == "" and i + 1 < len(lines) \
+                and lines[i + 1][:1] in (" ", "-", "+") and not lines[i + 1].startswith(("--- ", "+++ ")):
+            current.hunks[-1].append(" ")  # an empty context line whose leading space was lost
+        i += 1
+    if not files:
+        raise ToolError("no file headers found: the patch needs '--- a/path' and '+++ b/path' lines")
+    for f in files:
+        if not f.hunks or not any(f.hunks):
+            if f.new is None and f.old is not None:
+                continue  # a deletion may come without hunks
+            raise ToolError(f"no hunks for {f.new or f.old}: each change needs an '@@ ... @@' header and lines")
+    return files
+
+
+def _find(lines: List[str], block: List[str], hint: int, loose: bool) -> int:
+    """Where block occurs in lines: at the hinted line if it matches there, else its only occurrence; -1 if none
+    or ambiguous."""
+    norm = (lambda s: s.rstrip()) if loose else (lambda s: s)
+    want = [norm(b) for b in block]
+    n = len(block)
+
+    def at(i: int) -> bool:
+        return all(norm(lines[i + k]) == want[k] for k in range(n))
+    if 0 <= hint <= len(lines) - n and at(hint):
+        return hint
+    found = [i for i in range(len(lines) - n + 1) if at(i)]
+    return found[0] if len(found) == 1 else (-2 if found else -1)
+
+
+def apply_hunks(text: str, hunks: List[List[str]], name: str, starts: Optional[List[int]] = None) -> str:
+    """text with every hunk applied, or ToolError naming the hunk that does not fit. Nothing is written here."""
+    newline = text.endswith("\n") or not text
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    offset = 0
+    for h, hunk in enumerate(hunks):
+        old = [ln[1:] for ln in hunk if ln[:1] in (" ", "-")]
+        new = [ln[1:] for ln in hunk if ln[:1] in (" ", "+")]
+        raw = (starts or [0] * len(hunks))[h]
+        hint = max(raw - 1, 0) + offset
+        if not old:  # pure insertion: "@@ -N,0 ..." inserts after line N
+            pos = max(0, min(len(lines), raw + offset)) if raw or not lines else len(lines)
+        else:
+            pos = _find(lines, old, hint, loose=False)
+            if pos < 0:
+                pos = _find(lines, old, hint, loose=True)
+            if pos == -2:
+                raise ToolError(f"hunk {h + 1} for {name} matches several places; add more context lines")
+            if pos < 0:
+                raise ToolError(f"hunk {h + 1} for {name} does not match the file: its context and '-' lines "
+                                "must be copied exactly. Read the file again, or use edit_file")
+        lines[pos:pos + len(old)] = new
+        offset += len(new) - len(old)
+    return "\n".join(lines) + ("\n" if newline and lines else "")

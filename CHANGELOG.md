@@ -1,5 +1,64 @@
 # Changelog
 
+## [1.4.0] - Unreleased
+
+Python SDK and `ai` CLI. Additive: every command, flag and setting of 1.3 works as before.
+
+### Added: works without the gateway ([docs/CLI.md](docs/CLI.md#getting-started-ai-setup))
+- **Provider presets:** `groq`, `cerebras`, `gemini`, `mistral`, `openrouter`, `openai` and `ollama`, usable as
+  `-p NAME` with only the key in the environment, or as `provider = "groq"` in a profile (any field can be
+  overridden).
+- **`ai setup`:** finds the gateway, provider keys and a local Ollama, tests each with a one-word request
+  (`--no-check` skips this), and saves them as a `chain` profile that becomes the default. When nothing is found,
+  it lists where to get a free key.
+- **Default profile:** `defaults.profile` and `BAALEBOS_PROFILE`; `-p gateway` always means the shared gateway.
+- **`chain = [...]` profiles:** try each named profile or provider in turn on a rate limit, outage or connection
+  failure.
+- **Direct providers retry** connection errors and 502/503/504 twice with backoff (never timeouts or 429s), and
+  accept several key variables (Gemini: `GEMINI_API_KEY` or `GOOGLE_API_KEY`).
+- `ai models -p PROFILE` lists a provider's models; `ai doctor` reports the active profile and any profile whose
+  key is not set.
+
+### Added: daily commands ([docs/CLI.md](docs/CLI.md#daily-commands))
+- **`ai commit`:** writes a message from the staged diff in the style of your recent commits, then asks
+  commit / edit / regenerate / quit. Also `-a`, `-m HINT`, `--yes`, `--print`. It commits through `git commit -F`,
+  so hooks run, and never commits without a terminal unless `--yes`.
+- **`ai review`:** reviews uncommitted changes, `--staged`, `--base BRANCH` or a range. Findings are listed by
+  severity with `file:line`; `--json` and `--fail-on SEVERITY` serve CI.
+- **`ai explain`:** explains a file, a line range, a symbol (its definition is found with git grep) or a piped
+  error; `-q` asks a specific question.
+- **`ai test-fix`:** runs the detected or given test command; on failure, the agent fixes the code (that command
+  allowed), and the command runs again to verify.
+
+### Added: agent reliability ([docs/AGENT.md](docs/AGENT.md#plan-first-undo-afterwards))
+- **Checkpoints and `ai agent --undo [ID]`:**
+  - in git, a snapshot of the working tree under `refs/baalebos/checkpoints/`, taken through a temporary index;
+  - elsewhere, backups of the files the agent edits;
+  - undo lists what it will change and asks; running it again redoes.
+- **`--plan`:** a read-only first pass that ends in a numbered plan, then "Execute this plan?".
+- **`apply_patch` tool:** unified diffs over several files, all or nothing, with one approval; tolerant hunk
+  matching.
+- **Retries:** the loop retries rate limits, outages and connection errors (`agent.retries`, default 2, honouring
+  `Retry-After`). It then stops with reason `provider_error` instead of a traceback. The transcript is saved
+  however a run ends.
+- **Context budget:** `agent.context_chars` (default 120,000). Old results are cut short and the oldest steps left
+  out of what is sent (the saved session stays whole). On a context-length error, the request is retried once
+  with half the budget.
+- A spinner while the model is working (rich, on a terminal). `ai agent --allow PATTERN` allows commands for one
+  run.
+
+### Added: `ai eval` ([docs/EVALS.md](docs/EVALS.md))
+- **Tasks:** 15 Python tasks with checks, each proven to fail on the starting files and pass on a reference
+  solution.
+- **Runs:** in the Docker sandbox by default, with `--allow-host` needed to run on this machine.
+- **Metrics:** pass rate, steps, requests, tokens, time, tool-call validity and stop reasons, as a table or `--json`.
+- **Options:** `--inject-429 N` for failure injection, `--fail-under` for CI.
+
+### Changed
+- The error for an unavailable model service now reads "Unavailable: …" (it was "Gateway unavailable: …", which
+  was wrong for direct providers), and suggests `ai doctor` and `-p`.
+- Agent sessions gain a `meta` column (checkpoints); existing history databases are upgraded in place.
+
 ## [1.3.0] - Unreleased
 
 Python SDK and `ai` CLI. Additive: `ai "prompt"`, pipes, every flag and every SDK method of 1.2 work as before.

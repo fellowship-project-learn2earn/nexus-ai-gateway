@@ -8,16 +8,21 @@ ai agent "make the failing test in tests/test_dates.py pass"
 ai agent --sandbox "add type hints to utils.py and run mypy"
 ai agent --sandbox --yes "upgrade the code to the new requests API and run the tests"
 ai agent --resume 12 "now update the README to match"
+ai agent --plan "split config.py into a package"                   # plan first, then approve
+ai agent --undo                                                     # put the files back as before the last run
 git diff | ai agent "review this change and fix anything risky"     # piped text is added to the task
 ```
 
-It needs the gateway's `/v1` API (or a profile with an OpenAI-compatible endpoint: see [CLI.md](CLI.md#configuration-and-profiles)).
+It needs the gateway's `/v1` API, or a direct provider: `ai setup` configures one, or use `-p groq` (see
+[CLI.md](CLI.md#getting-started-ai-setup)).
 
 - [How it works](#how-it-works)
 - [Security model](#security-model)
 - [The Docker sandbox](#the-docker-sandbox)
 - [Permissions](#permissions)
 - [MCP servers](#mcp-servers)
+- [Plan first, undo afterwards](#plan-first-undo-afterwards)
+- [Reliability: retries and long runs](#reliability-retries-and-long-runs)
 - [Limits, resuming, settings](#limits-resuming-settings)
 - [Using it from Python](#using-it-from-python)
 
@@ -28,6 +33,9 @@ It needs the gateway's `/v1` API (or a profile with an OpenAI-compatible endpoin
 2. **The tools.**
    - `read_file` (by line range), `list_dir`, `glob` and `grep`, which honour `.gitignore`;
    - `edit_file`, an exact search-and-replace that must match once;
+   - `apply_patch`, a unified diff over one or more files, applied all or nothing with a single approval. Hunks are
+     found at the stated line, else at their only match anywhere, else ignoring trailing whitespace; new
+     (`--- /dev/null`) and deleted (`+++ /dev/null`) files are supported;
    - `write_file`;
    - `run_command`, which has a timeout and keeps the head and tail of long output;
    - `git_status` and `git_diff`;
@@ -41,6 +49,8 @@ It needs the gateway's `/v1` API (or a profile with an OpenAI-compatible endpoin
    - The provider that answers first is pinned for the rest of the run, for consistent behaviour.
    - When that provider is rate-limited or down, it is released and the gateway picks another.
    - Tool results older than four turns are shortened, so each later request costs less.
+   - While the model works, a spinner shows on a terminal (with the `cli` extra). The agent's final answer is
+     printed when complete; it is not streamed word by word.
 
 What you see while it works: each tool call (`→ read_file {"path": …}`), a short result, and its reasoning. At the
 end you get the final answer and a summary: steps, requests, tokens, the model, files changed (lines +/-), the
@@ -147,6 +157,46 @@ timeout = 60                     # seconds per call
 - **Security.** An MCP server runs on your machine, outside the sandbox, with your permissions. Only add servers you
   would run yourself.
 
+## Plan first, undo afterwards
+
+**`--plan`** runs a first pass with only the reading tools (no edits, no commands, no MCP tools). It ends with a
+numbered plan: what is wrong or needed, the files to change, and how it will verify the result. Then:
+
+```text
+Execute this plan? [y/N]
+```
+
+`y` continues in the same session with every tool available (and the usual permission prompts). Anything else
+leaves the project untouched; the plan is saved, and `ai agent --resume ID "execute the plan"` carries it out
+later. Without a terminal, `--plan` only prints the plan.
+
+**Checkpoints.** Before the agent changes anything, the state of the project is saved:
+
+- in a git repository, the whole working tree (tracked and untracked files, ignored ones excluded) as a commit
+  object under `refs/baalebos/checkpoints/`. It is built through a temporary index, so your index, `HEAD`,
+  branches and stash are never touched;
+- elsewhere, each file the agent's edit tools touch is copied to the data directory before its first change.
+
+**`ai agent --undo`** finds the last agent run in this folder (or `--undo ID` for a given session), lists what it
+will restore, delete or recreate, and asks (`--yes` skips the question). In git it covers every change since the
+checkpoint, including those made by commands the agent ran (and any you made meanwhile, which is why it shows the
+list first). Outside git it covers only the files changed by the edit tools. The state just before the undo is
+saved too, so running `--undo` again redoes. Checkpoints are kept with the session, so they need history on.
+
+## Reliability: retries and long runs
+
+- **Provider errors.** A rate limit, outage or dropped connection is retried, `agent.retries` times (default 2)
+  with backoff (2 s, 4 s, …; a provider's `Retry-After` is honoured, up to 30 s). With a `chain` profile, the next
+  provider in the chain is tried first. If every attempt fails, the run stops with *the model provider kept
+  failing*, exit code 1. The transcript up to that point is saved, so `--resume ID "continue"` picks it up.
+- **Context window.** Each request is kept under `agent.context_chars` (default 120,000 characters, roughly 30k
+  tokens). Older tool results are cut short first. Then the oldest whole steps (an assistant turn with its tool
+  results) are left out, and a note tells the model so. The system prompt, your first request and the latest one
+  always stay. This changes only what is sent: the saved session keeps everything. If a model still answers that
+  the request is too long, the budget is halved and the request retried once.
+- **Measuring it.** `ai eval` runs the agent on fixed tasks and reports pass rate, steps, tokens and tool-call
+  validity, optionally with injected rate limits: [EVALS.md](EVALS.md).
+
 ## Limits, resuming, settings
 
 | Setting (`ai config set agent.<key>`) | Default | Meaning |
@@ -156,7 +206,9 @@ timeout = 60                     # seconds per call
 | `max_tokens` | 0 (none) | stop after this many tokens in total |
 | `command_timeout` | 120 | seconds per command (the model may ask for up to 600) |
 | `sandbox` | `auto` | `auto`, `docker` or `off` |
-| `image`, `network`, `allow` | | see above |
+| `retries` | 2 | retries of a rate-limited or unavailable provider before the run stops |
+| `context_chars` | 120000 | the most characters sent per request (older steps are left out) |
+| `image`, `network`, `allow` | | see above (`--allow PATTERN` adds to `allow` for one run) |
 
 Runs are saved as you go, so even an interrupted or budget-stopped run can be resumed:
 
@@ -168,7 +220,7 @@ ai agent --resume 12 "continue"
 **Ctrl-C** stops the current step. On a terminal you are asked whether to continue. A tool call cut short is
 recorded as interrupted, so the saved transcript stays valid.
 
-**Exit codes:** `0` finished, `1` stopped early (a budget, an error), `2` usage, `130` interrupted.
+**Exit codes:** `0` finished, `1` stopped early (a budget, a provider error), `2` usage, `130` interrupted.
 
 ## Using it from Python
 

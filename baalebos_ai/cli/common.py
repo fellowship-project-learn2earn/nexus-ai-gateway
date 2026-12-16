@@ -19,7 +19,7 @@ from ..exceptions import (
     BaalebosRequestError,
     BaalebosUnavailableError,
 )
-from ..profiles import Backend, Options, build_backend
+from ..profiles import Backend, Options, active_profile, build_backend
 from ..render import Renderer
 
 # exit codes (documented in docs/CLI.md)
@@ -65,8 +65,10 @@ def load_config() -> config_mod.Config:
 
 
 def resolve_options(args: argparse.Namespace, cfg: config_mod.Config) -> Options:
-    """flag > environment > profile > [defaults] > built-in default."""
-    profile = cfg.profile(args.profile) if getattr(args, "profile", None) else {}
+    """flag > environment > profile > [defaults] > built-in default. Also settles which profile is in effect
+    (-p, $BAALEBOS_PROFILE, defaults.profile) and records it on args for backend_for()."""
+    args.profile = active_profile(cfg, getattr(args, "profile", None))
+    profile = cfg.profile(args.profile) if args.profile else {}
 
     def pick(flag, key, env=None):
         if flag is not None:
@@ -167,8 +169,8 @@ def run_safely(ui: Renderer, fn: Callable[[], int]) -> int:
     except BaalebosRequestError as exc:
         ui.error(f"Bad request: {exc}")
     except (BaalebosConnectionError, BaalebosUnavailableError) as exc:
-        ui.error(f"Gateway unavailable: {exc}")
-        ui.note("Run `ai --status` (or `ai doctor`) to check it, and try again shortly.")
+        ui.error(f"Unavailable: {exc}")
+        ui.note("Run `ai doctor` to check the gateway and your profiles, or try another with -p (see `ai setup`).")
     except BaalebosConfigError as exc:
         ui.error(f"Configuration problem: {exc}")
     except BaalebosError as exc:

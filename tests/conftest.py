@@ -1,3 +1,4 @@
+import io
 import json
 from types import SimpleNamespace
 
@@ -86,3 +87,21 @@ def async_sleeps(isolated):
 @pytest.fixture
 def ok():
     return lambda text="hello": FakeResponse(200, {"text": text, "success": True})
+
+
+# ---- agent fixtures (test_agent.py, test_agent_reliability.py) -------------------------------------------
+@pytest.fixture
+def project(tmp_path):
+    """A small project, with a secret file next to it (outside the root) that the agent must not reach."""
+    root = tmp_path / "proj"
+    (root / "src").mkdir(parents=True)
+    (root / "src" / "app.py").write_text("def add(a, b):\n    return a - b\n")
+    (root / "README.md").write_text("# demo\n")
+    (tmp_path / "secret.txt").write_text("TOP SECRET")
+    return root
+
+
+@pytest.fixture
+def no_docker(monkeypatch):
+    monkeypatch.setattr("baalebos_ai.agent.sandbox.docker_status", lambda: (False, "not installed"))
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))

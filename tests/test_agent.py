@@ -49,16 +49,6 @@ class FakeRunner:
         return CommandResult(0, f"ran {command}")
 
 
-@pytest.fixture
-def project(tmp_path):
-    root = tmp_path / "proj"
-    (root / "src").mkdir(parents=True)
-    (root / "src" / "app.py").write_text("def add(a, b):\n    return a - b\n")
-    (root / "README.md").write_text("# demo\n")
-    (tmp_path / "secret.txt").write_text("TOP SECRET")
-    return root
-
-
 def toolbox(root, *answers, allow=(), auto=False, providers=None):
     perms = Permissions(ui(), Answers(*answers) if answers else None, allow=allow, auto=auto)
     return Toolbox(Workspace(root), FakeRunner(), perms, providers=providers)
@@ -458,12 +448,6 @@ def test_direct_backend_sends_the_env_key(monkeypatch):
 # ---- `ai agent` ------------------------------------------------------------------------------------------
 from baalebos_ai.cli import main as ai_main  # noqa: E402
 from baalebos_ai.sessions import Store  # noqa: E402
-
-
-@pytest.fixture
-def no_docker(monkeypatch):
-    monkeypatch.setattr("baalebos_ai.agent.sandbox.docker_status", lambda: (False, "not installed"))
-    monkeypatch.setattr("sys.stdin", io.StringIO(""))
 
 
 def use_backend(monkeypatch, backend):

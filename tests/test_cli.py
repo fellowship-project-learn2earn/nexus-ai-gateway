@@ -83,7 +83,7 @@ def test_raw_prints_full_json(monkeypatch, capsys):
     "resp, needle",
     [
         (FakeResponse(429, {"message": "daily limit reached"}), "Limit reached"),
-        (FakeResponse(404, text="x"), "Gateway unavailable"),
+        (FakeResponse(404, text="x"), "Unavailable"),
         (FakeResponse(401), "Authentication problem"),
         (FakeResponse(400, {"message": "bad"}), "Bad request"),
     ],

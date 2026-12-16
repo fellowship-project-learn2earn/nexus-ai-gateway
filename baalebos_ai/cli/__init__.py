@@ -41,7 +41,8 @@ from .common import (
     system_messages,
 )
 
-COMMANDS = ("chat", "agent", "setup", "config", "history", "models", "mcp", "doctor", "completion")
+COMMANDS = ("chat", "agent", "setup", "commit", "review", "explain", "test-fix", "config", "history", "models",
+            "mcp", "doctor", "completion")
 
 __all__ = ["main", "build_parser", "COMMANDS"]
 
@@ -54,7 +55,7 @@ def build_parser() -> argparse.ArgumentParser:
         epilog=(
             'Examples:  ai "explain recursion"  |  cat error.log | ai "what went wrong?"  |  '
             'ai @app.py "review this"  |  ai --diff "commit message"  |  ai -x "list open ports"  |  '
-            "ai chat  |  ai agent \"fix the failing test\""
+            "ai chat  |  ai agent \"fix the failing test\"  |  ai commit  |  ai review  |  ai test-fix"
         ),
     )
     p.add_argument("prompt", nargs="*", help="the prompt; text piped on stdin is appended to it")
@@ -190,6 +191,10 @@ def _main(argv: Optional[List[str]]) -> int:
         if command == "agent":
             from .agent import main as agent_main
             return agent_main(rest)
+        if command in ("commit", "review", "explain", "test-fix"):
+            from . import dev
+            return {"commit": dev.commit_main, "review": dev.review_main, "explain": dev.explain_main,
+                    "test-fix": dev.testfix_main}[command](rest)
         if command == "setup":
             from .setup import main as setup_main
             return setup_main(rest)

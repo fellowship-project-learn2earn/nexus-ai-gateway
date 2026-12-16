@@ -48,6 +48,9 @@ def build_parser() -> argparse.ArgumentParser:
                       help="run commands on this machine (each one still needs your approval)")
     s.add_argument("--image", help="sandbox image (default: chosen from the project, or agent.image)")
     s.add_argument("--network", action="store_true", help="give the sandbox network access (off by default)")
+    s.add_argument("--allow", action="append", default=[], metavar="PATTERN",
+                   help="run commands matching this shell-style pattern without asking (repeatable; adds to "
+                        "agent.allow)")
     s.add_argument("-y", "--yes", action="store_true",
                    help="approve every edit and command without asking; only allowed with the Docker sandbox")
     b = p.add_argument_group("limits and session")
@@ -121,7 +124,8 @@ def main(argv: List[str]) -> int:
         if not can_ask and not args.yes:
             ui.warn("Not a terminal: edits and commands will be refused (use --sandbox --yes to allow them).")
 
-        permissions = Permissions(ui, input if can_ask else None, cfg.agent("allow") or [], auto=args.yes)
+        permissions = Permissions(ui, input if can_ask else None, [*(cfg.agent("allow") or []), *args.allow],
+                                  auto=args.yes)
         store = Store() if (history_enabled(args, cfg) or args.resume) else None
         history: Optional[List[dict]] = None
         session_id = None

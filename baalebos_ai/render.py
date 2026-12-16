@@ -6,9 +6,10 @@
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import sys
-from typing import IO, Iterable, Optional
+from typing import IO, Iterable, Iterator, Optional
 
 __all__ = ["Renderer", "rich_available", "use_rich"]
 
@@ -86,6 +87,16 @@ class Renderer:
                 parts.append(piece)
                 live.update(Markdown("".join(parts), code_theme="monokai"))
         return "".join(parts)
+
+    @contextlib.contextmanager
+    def status(self, text: str) -> Iterator[None]:
+        """A spinner on stderr while something slow runs (rich on a terminal only; nothing otherwise)."""
+        if self.rich and use_rich("auto", self.err):
+            from rich.console import Console
+            with Console(file=self.err).status(text, spinner="dots"):
+                yield
+        else:
+            yield
 
     # ---- everything else goes to stderr, so stdout carries only the answer ----
     def note(self, text: str) -> None:

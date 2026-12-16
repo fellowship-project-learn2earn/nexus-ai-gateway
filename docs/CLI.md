@@ -5,9 +5,12 @@
 
 ```bash
 pip install "baalebos-ai[cli]"    # or: pip install baalebos-ai   (plain text only)
-ai doctor                         # check the gateway, your key, config, Docker, git and MCP servers
+ai setup                          # find the models you can use (gateway, provider keys, Ollama) and save them
+ai doctor                         # check the gateway, your key, profiles, config, Docker, git and MCP servers
 ```
 
+- [Getting started: `ai setup`](#getting-started-ai-setup)
+- [Daily commands: commit, review, explain, test-fix](#daily-commands)
 - [One-shot prompts](#one-shot-prompts)
 - [Context: files, diffs, the repository, project conventions](#context)
 - [Conversations](#conversations)
@@ -16,7 +19,109 @@ ai doctor                         # check the gateway, your key, config, Docker,
 - [Other commands](#other-commands)
 - [Scripting: output, exit codes, environment](#scripting)
 
-The coding agent (`ai agent`) has its own page: [AGENT.md](AGENT.md).
+The coding agent (`ai agent`) has its own page: [AGENT.md](AGENT.md), and so does measuring it (`ai eval`):
+[EVALS.md](EVALS.md).
+
+## Getting started: `ai setup`
+
+`ai` works with the shared Baalebos gateway out of the box, and also without it: with a provider key of your own,
+or a model running locally in Ollama. `ai setup` finds what you can use and makes it the default:
+
+```bash
+export GROQ_API_KEY=...          # any of the keys below; free tiers are fine
+ai setup                         # checks each source with a one-word request, then asks to save the order
+```
+
+```text
+  gateway        unavailable  (Could not reach the gateway ...)
+  groq           ok  llama-3.3-70b-versatile via $GROQ_API_KEY  (answered (OK))
+  ollama         ok  qwen2.5-coder:7b via http://localhost:11434/v1  (answered (OK))
+Use groq -> ollama (first available answers)? [Y]es / [n]o / or type an order, e.g. groq,ollama:
+Saved profile 'default' = groq -> ollama as the default (~/.config/baalebos_ai/config.toml).
+```
+
+It writes a `default` profile with `chain = ["groq", "ollama"]` and sets `defaults.profile = "default"`, so plain
+`ai "…"`, `ai chat` and `ai agent` use it: the first source that answers wins, and a rate limit or outage moves on
+to the next (before any part of an answer arrives). `--yes` accepts without asking, `--no-check` skips the test
+requests, and `--name` names the profile. Run it again whenever your keys change.
+
+If nothing is found, it lists where to get a free key. Built-in providers (usable as `-p NAME` with nothing in
+config.toml):
+
+| Provider | Key variable | Default model |
+|---|---|---|
+| `groq` | `GROQ_API_KEY` | `llama-3.3-70b-versatile` |
+| `cerebras` | `CEREBRAS_API_KEY` | `llama-3.3-70b` |
+| `gemini` | `GEMINI_API_KEY` or `GOOGLE_API_KEY` | `gemini-2.5-flash` |
+| `mistral` | `MISTRAL_API_KEY` | `mistral-small-latest` |
+| `openrouter` | `OPENROUTER_API_KEY` | `meta-llama/llama-3.3-70b-instruct:free` |
+| `openai` | `OPENAI_API_KEY` | `gpt-4o-mini` |
+| `ollama` | none (local) | `qwen2.5-coder:7b` |
+
+```bash
+ai -p groq "hi"                  # a provider, directly
+ai -p gateway "hi"               # the shared gateway, whatever the default is
+BAALEBOS_PROFILE=ollama ai chat  # per shell or per command
+ai models -p groq                # what the provider offers
+```
+
+Keys are only read from the environment; config.toml never holds one. Direct providers retry connection errors
+and 502/503/504 twice with a short backoff (never a timeout, which may already have been served and billed).
+
+## Daily commands
+
+They use the same model settings as everything else (`-p`, `--model`, `defaults.profile`), and the project's
+`AGENTS.md` / `.ai.md` conventions.
+
+### `ai commit`
+
+```bash
+ai commit                        # message for the staged changes, then [c]ommit / [e]dit / [r]egenerate / [q]uit
+ai commit -a                     # stage tracked changes first (git add -u)
+ai commit -m "fixes the login race"   # a hint for the model
+ai commit --yes                  # commit without asking (scripts); --print only prints the message
+```
+
+The model sees the staged diff, the list of changed files and your last 15 commit subjects, and follows their
+style (for example `feat:` prefixes). The commit goes through `git commit -F`, so your hooks run; `e` opens your
+editor on the message first. Without a terminal it never commits unless `--yes` is given.
+
+### `ai review`
+
+```bash
+ai review                        # uncommitted changes (staged and unstaged) against HEAD
+ai review --staged
+ai review --base main            # this branch's changes since it left main
+ai review HEAD~3..HEAD
+ai review --base main --json --fail-on high     # in CI: exit 1 on a high or critical finding
+```
+
+Findings come most severe first (`critical`, `high`, `medium`, `low`) with `file:line`, a title and how to fix it.
+Untracked files are not part of `git diff`; `git add -N file` includes one. Diffs over 80,000 characters are
+reviewed in part, with a warning.
+
+### `ai explain`
+
+```bash
+ai explain src/store.py                  # a file
+ai explain src/store.py:120-170          # a range
+ai explain Store.trim                    # a symbol: its definition is found with git grep (±40 lines sent)
+pytest 2>&1 | ai explain                 # an error
+ai explain src/auth.py -q "why is the token refreshed twice?"
+```
+
+### `ai test-fix`
+
+```bash
+ai test-fix                              # run the project's tests; if they fail, the agent fixes the code
+ai test-fix -- pytest tests/test_api.py -x
+ai test-fix --sandbox --yes -- npm test  # unattended, in the Docker sandbox
+```
+
+The test command is detected (`npm test` from package.json, `cargo test`, `go test ./...`, `pytest`, `make test`)
+or given after `--`. When it fails, `ai agent` gets the failure output and may run exactly that command without
+asking (other commands and every edit still ask, unless `--sandbox --yes`). Afterwards the command runs again: exit
+0 means the tests pass. Undo the agent's changes with `ai agent --undo`.
 
 ## One-shot prompts
 
@@ -179,11 +284,27 @@ ai agent -p mygroq "…"
 A fallback happens before the first word of an answer arrives, so an answer never mixes two models. The name
 `gateway` always means the shared gateway: `fallback = "gateway"` is valid in any profile.
 
+A profile can also be built on a provider preset and list a whole chain (this is what `ai setup` writes):
+
+```toml
+[defaults]
+profile = "default"                       # used when no -p is given; also: BAALEBOS_PROFILE
+
+[profiles.fast]
+provider = "groq"                         # preset: base_url, model and key variable
+model = "llama-3.1-8b-instant"            # any field can be overridden
+
+[profiles.default]
+chain = ["fast", "gemini", "gateway"]     # tried in order on a rate limit, outage or connection failure
+```
+
 ## Other commands
 
 ```bash
 ai models                # the models the gateway offers (--json for the raw list; not counted against your quota)
-ai doctor                # version, gateway URL and health, key, config, rich, Docker, git, MCP servers
+ai models -p groq        # the models a provider or profile offers
+ai doctor                # version, gateway URL and health, key, profiles (and missing keys), config, rich,
+                         # Docker, git, MCP servers
 ai --status              # just the gateway health check
 ai mcp list              # MCP servers for the agent; see AGENT.md
 eval "$(ai completion bash)"                         # in ~/.bashrc
@@ -200,6 +321,8 @@ ai completion fish > ~/.config/fish/completions/ai.fish
 - **Environment:**
   - `BAALEBOS_API_KEY` and `BAALEBOS_API_URL`: the key and the gateway;
   - `BAALEBOS_API_STYLE`: `auto`, `v1` or `legacy`;
+  - `BAALEBOS_PROFILE`: the profile to use when `-p` is not given (overrides `defaults.profile`);
+  - provider keys for direct profiles: `GROQ_API_KEY`, `GEMINI_API_KEY`, `OPENAI_API_KEY`, ... (see `ai setup`);
   - `BAALEBOS_CONFIG_DIR`: where `config.toml` and `credentials.json` live;
   - `BAALEBOS_DATA_DIR`: where `history.db` lives;
   - `BAALEBOS_NO_HISTORY=1`: save nothing;

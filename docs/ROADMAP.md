@@ -137,7 +137,7 @@ Delivered in 1.3.0; see [AGENT.md](AGENT.md).
 - **P2, tools:**
   - [x] `read_file` (by line range), `list_dir` / `glob` and `grep`.
   - [x] `edit_file` (exact search and replace).
-  - [ ] `edit_file` taking a unified-diff patch.
+  - [x] `apply_patch`: unified-diff patches over several files, applied atomically (1.4.0).
   - [x] `run_command` (with a timeout and truncated output).
   - [x] `git_status` and `git_diff`.
   - [x] An MCP client (stdio) configured in `~/.config/baalebos_ai/config.toml`.
@@ -150,5 +150,16 @@ Delivered in 1.3.0; see [AGENT.md](AGENT.md).
   - [x] Edits show a diff preview first.
   - [x] `run_command` needs explicit approval or a command allowlist.
   - [x] `--yes` is allowed only inside the ephemeral Docker sandbox.
-- **P2, evaluation harness:** 15–20 real repository tasks, measuring patch correctness, tool-schema compliance and
-  failover in the middle of a task, across providers.
+- **P2, evaluation harness:** [x] `ai eval` (1.4.0): 15 tasks with checks proven against reference solutions,
+  measuring pass rate, steps, tokens, tool-call validity and recovery from injected rate limits
+  ([EVALS.md](EVALS.md)). [ ] Tasks in other languages, and drawn from real repositories.
+
+## Phase 4: daily driver without the gateway (1.4.0)
+
+- [x] Provider presets (Groq, Cerebras, Gemini, Mistral, OpenRouter, OpenAI, Ollama), `chain` profiles,
+  `defaults.profile` / `BAALEBOS_PROFILE`, and `ai setup` to detect and test them.
+- [x] Daily commands: `ai commit`, `ai review` (with `--json --fail-on` for CI), `ai explain`, `ai test-fix`.
+- [x] Agent reliability: checkpoints and `ai agent --undo`, `--plan`, retries on provider errors, context
+  budgeting, progress indicator.
+- [ ] Stream the agent's final answer as it is written.
+- [ ] Tiered sub-routing (see Phase 3).

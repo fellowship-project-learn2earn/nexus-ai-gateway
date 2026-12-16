@@ -41,8 +41,8 @@ from .common import (
     system_messages,
 )
 
-COMMANDS = ("chat", "agent", "setup", "commit", "review", "explain", "test-fix", "config", "history", "models",
-            "mcp", "doctor", "completion")
+COMMANDS = ("chat", "agent", "setup", "commit", "review", "explain", "test-fix", "eval", "config", "history",
+            "models", "mcp", "doctor", "completion")
 
 __all__ = ["main", "build_parser", "COMMANDS"]
 
@@ -195,6 +195,9 @@ def _main(argv: Optional[List[str]]) -> int:
             from . import dev
             return {"commit": dev.commit_main, "review": dev.review_main, "explain": dev.explain_main,
                     "test-fix": dev.testfix_main}[command](rest)
+        if command == "eval":
+            from .evals import main as eval_main
+            return eval_main(rest)
         if command == "setup":
             from .setup import main as setup_main
             return setup_main(rest)

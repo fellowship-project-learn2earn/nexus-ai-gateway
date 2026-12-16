@@ -31,9 +31,12 @@ export class BaalebosStructuredOutputError extends BaalebosError {}
 export class BaalebosAPIError extends BaalebosError {
   /** The HTTP status, or 0 when no response arrived at all. */
   readonly status: number;
-  constructor(message: string, status: number) {
+  /** The machine-readable code from a /v1 error object (e.g. 'unsupported_feature', 'model_not_found'), if any. */
+  readonly code?: string;
+  constructor(message: string, status: number, code?: string) {
     super(message);
     this.status = status;
+    if (code) this.code = code;
   }
   /** The same value as `status`, under the Python SDK's name. */
   get statusCode(): number {

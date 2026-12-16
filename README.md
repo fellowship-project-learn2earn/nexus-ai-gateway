@@ -7,10 +7,11 @@ failover. If a provider is rate-limited, retired or down, the next one answers. 
 ## Install
 
 ```bash
-pip install baalebos-ai
+pip install baalebos-ai           # SDK and the `ai` command
+pip install "baalebos-ai[cli]"    # plus formatted (Markdown) output on a terminal
 ```
 
-Python 3.9 or newer.
+Python 3.9 or newer. The coding agent's sandbox uses Docker when it is installed.
 
 ## Use it
 
@@ -24,7 +25,29 @@ ai "summarise this" --no-stream                # wait for the whole answer
 ai --status                                    # is the gateway up?
 ```
 
-Output is plain text (no colour codes), so `ai ... | less` or `> file` work as expected.
+Output is plain text (no colour codes) when piped, so `ai ... | less` or `> file` work as expected. With
+`pip install "baalebos-ai[cli]"` it is rendered as Markdown on a terminal.
+
+**An everyday developer tool** ([docs/CLI.md](docs/CLI.md)):
+
+```bash
+ai "why does @tests/test_api.py:120-160 fail?" < pytest.log   # @file references attach files (and line ranges)
+ai --diff "write a commit message for this"                   # attach the staged diff; --tree: the file list
+ai -c "and how would I test that?"                            # continue the last conversation
+ai chat                                                       # interactive session (or just `ai` on a terminal)
+ai -x "find files over 100MB changed this week"               # propose a shell command; run/edit/copy after you confirm
+ai -p review --diff "review this"                             # profiles: presets, your own endpoint and key, fallbacks
+ai models   |   ai doctor   |   ai history   |   ai config set defaults.model mistral-small
+```
+
+**A coding agent** ([docs/AGENT.md](docs/AGENT.md)): it reads and edits your project and runs your tests, asking
+before each edit and command, with commands in a locked-down Docker sandbox (no network) when Docker is available.
+It can also use tools from MCP servers.
+
+```bash
+ai agent "make the failing test in tests/test_dates.py pass"
+ai agent --sandbox --yes "add type hints to utils.py and run mypy"
+```
 
 **Python (synchronous)**
 
@@ -72,8 +95,18 @@ No gateway can guarantee that every fallback provider obeys "return only JSON", 
 instructions as a system message, extracts the JSON object leniently (bare, in a code fence, or buried in chatter),
 and asks again if it still can't parse it. `AsyncBaalebosAI` has the same method.
 
+**Tool calling**: `complete()` sends a conversation with OpenAI options (`tools`, `tool_choice`,
+`response_format`, `max_tokens`, …) and returns the raw completion, `tool_calls` included. It is the building block
+for your own agents. `list_models()` lists what the gateway offers.
+
+```python
+done = client.complete(messages, tools=[...], tool_choice="auto")
+calls = done["choices"][0]["message"].get("tool_calls") or []
+```
+
 **TypeScript/JavaScript**: [`clients/typescript`](clients/typescript) has the same features in Node.js 18+ and
-browsers: key registration (shared with the Python SDK), streaming, `chatJson` and the same error types.
+browsers: key registration (shared with the Python SDK), streaming, `chatJson`, `complete()` and the same error
+types.
 
 **Plain HTTP** (any language): see [docs/API.md](docs/API.md).
 
@@ -127,9 +160,9 @@ Everything the SDK raises inherits from `BaalebosError`:
 
 | Exception | Raised when |
 |---|---|
-| `BaalebosConfigError` | the configured URL is malformed |
+| `BaalebosConfigError` | the configured URL is malformed, or `complete()` was called on a gateway with only the legacy API |
 | `BaalebosConnectionError` | the request never reached the gateway (DNS, refused, timeout) |
-| `BaalebosAPIError` | the gateway answered with an error status (`.status_code`); the classes below are subclasses |
+| `BaalebosAPIError` | the gateway answered with an error status (`.status_code`, and `.code` from a `/v1` error such as `unsupported_feature`); the classes below are subclasses |
 | `BaalebosAuthError` | 401: the gateway rejected a key you supplied |
 | `BaalebosRateLimitError` | 429: a daily limit was reached (yours, or the shared public pool) |
 | `BaalebosRequestError` | 400/413/422: empty or oversized message, unknown model |
@@ -186,9 +219,9 @@ webhook URL, or just the origin); the `/v1`, signup and health endpoints are der
 
 ```bash
 pip install -e ".[dev]"
-pytest                                       # SDK, async client, API-compatibility and workflow tests
+pytest                                       # SDK, CLI, agent, MCP and workflow tests (the Docker sandbox tests run when Docker is up)
 cd tests/node && npm install && npm test     # SQL, gateway-engine and code-node tests (real Postgres engine, mocked providers)
 ```
 
-Planned work (OpenAI-compatible streaming gateway, CLI upgrades, coding agent) is tracked in
+Planned work is tracked in
 [docs/ROADMAP.md](docs/ROADMAP.md). See [CONTRIBUTING.md](CONTRIBUTING.md). Licensed under MIT.

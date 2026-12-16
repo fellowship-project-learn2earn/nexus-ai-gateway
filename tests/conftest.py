@@ -51,6 +51,9 @@ class Recorder:
 @pytest.fixture(autouse=True)
 def isolated(monkeypatch, tmp_path):
     monkeypatch.setenv("BAALEBOS_CONFIG_DIR", str(tmp_path / "cfg"))
+    monkeypatch.setenv("BAALEBOS_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.delenv("BAALEBOS_NO_HISTORY", raising=False)
+    monkeypatch.setenv("NO_COLOR", "1")
     monkeypatch.delenv("BAALEBOS_API_KEY", raising=False)
     monkeypatch.delenv("BAALEBOS_API_URL", raising=False)
     # These suites script the legacy one-prompt protocol. The /v1 protocol and the auto-detection between the

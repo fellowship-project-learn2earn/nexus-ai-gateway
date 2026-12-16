@@ -1,5 +1,84 @@
 # Changelog
 
+## [1.3.0] - Unreleased
+
+Python SDK and `ai` CLI. Additive: `ai "prompt"`, pipes, every flag and every SDK method of 1.2 work as before.
+
+### Added: everyday CLI ([docs/CLI.md](docs/CLI.md))
+- **Formatted output:** Markdown and highlighted code on a terminal with the optional `cli` extra
+  (`pip install "baalebos-ai[cli]"`, which adds `rich`). Output is plain when piped, with `--plain`, or with
+  `NO_COLOR`. Notes and errors go to stderr.
+- **Exit codes:** `0` ok, `1` error, `2` usage, `130` interrupted.
+- **Context:**
+  - `@path`, `@path:10-40`, `@"with spaces"`, `@glob/**/*.py` and `@dir/` attach files;
+  - `--diff[=staged|all|RANGE]` attaches a git diff, and `--tree` the repository's file list;
+  - `AGENTS.md` / `.ai.md` are sent as project instructions (`--no-project` turns this off);
+  - `--show-context` is a dry run.
+  - Size caps (60k characters per file, 150k in total) with visible truncation notes; binary files are skipped.
+- **Conversations:**
+  - saved in SQLite (`~/.local/share/baalebos_ai/history.db`, mode 0600);
+  - `ai -c` continues the last one;
+  - `ai chat` (or `ai` alone on a terminal) is an interactive session with readline and slash commands: `/new`,
+    `/model`, `/system`, `/profile`, `/attach`, `/diff`, `/history`, `/resume`, `/save`, `/clear`, `/exit`;
+  - `ai history list|show|export|rm|clear`;
+  - `--no-history` / `BAALEBOS_NO_HISTORY` turn saving off.
+- **`ai -x "task"`:**
+  - proposes a shell command for your OS and shell, with an explanation and a risk rating;
+  - then offers `[r]un / [e]dit / [c]opy / [q]uit`;
+  - destructive patterns are flagged and need a typed `yes`;
+  - it never runs without a terminal;
+  - `--print` outputs only the command.
+- **`config.toml`:** `~/.config/baalebos_ai/config.toml`, managed with `ai config get|set|unset|list|path|edit`.
+  Precedence: flag, then environment, then profile, then `[defaults]`.
+- **Profiles (`-p NAME`):**
+  - presets of model, system prompt, temperature and endpoint;
+  - any OpenAI-compatible endpoint via `base_url` plus `api_key_env` (bring your own key; keys are read from the
+    environment, never stored);
+  - a `fallback` chain used on 429/503/connection failures, switching before the first streamed piece.
+- **Utilities:** `ai models`, `ai doctor` and `ai completion bash|zsh|fish`.
+
+### Added: coding agent ([docs/AGENT.md](docs/AGENT.md))
+- **`ai agent "task"`:** a bounded tool-calling loop. Tools:
+  - `read_file`, `list_dir`, `glob`, `grep`;
+  - `edit_file`, `write_file`;
+  - `run_command`;
+  - `git_status`, `git_diff`.
+- **Paths:** every path is confined to the project root (symlinks and `..` resolved). The agent refuses to run on
+  the home directory or `/`.
+- **Permissions:**
+  - reads run automatically;
+  - edits show their diff and ask (`y`/`n`/`always`);
+  - commands ask unless they match `agent.allow`;
+  - without a terminal, every edit and command is refused.
+- **Docker sandbox:** one container per run with `--network none`, `--cap-drop ALL`, `no-new-privileges`, and pids,
+  memory and CPU limits. It runs as your uid, sees only the project mounted at `/workspace`, kills commands on
+  timeout, and is removed at the end. The image is picked from the project, or set with `--image` /
+  `agent.image`. `--network` is opt-in. `--yes` is accepted only with the sandbox.
+- **Protocols:** native OpenAI tool calling, with an automatic switch to a JSON tool protocol on
+  `400 unsupported_feature`, on a legacy-only gateway, or with `--json-tools`.
+- **Routing and budgets:**
+  - the first provider is pinned for the run and released on 429/5xx;
+  - old tool results are compacted;
+  - `max_steps`, `max_requests` and `max_tokens` budgets.
+- **Sessions:** transcripts are saved as the run goes, and `ai agent --resume ID` continues one. Ctrl-C asks
+  whether to continue and leaves a valid transcript.
+- **Closing summary:** steps, requests, tokens, model, files changed, commands run, and actions not approved.
+- **MCP:**
+  - a stdio Model Context Protocol client, with no SDK dependency;
+  - servers configured in `[mcp.servers.NAME]`, managed with `ai mcp add|list|test|remove`;
+  - their tools are exposed as `mcp__<server>__<tool>`, asking before each call unless `trust = true`.
+
+### Added: SDK
+- `BaalebosAI.complete(messages, tools=, tool_choice=, response_format=, max_tokens=, stop=, top_p=, seed=,
+  model=, models=, temperature=)` returns the raw `/v1` completion, `tool_calls` included. It is mirrored on
+  `AsyncBaalebosAI`. On a legacy-only gateway it raises `BaalebosConfigError`.
+- `list_models()`, sync and async: `GET /v1/models`.
+- `BaalebosAPIError.code` carries the `/v1` error code, e.g. `unsupported_feature` or `model_not_found`.
+
+### Dependencies
+- `tomli` on Python < 3.11, for reading `config.toml`.
+- The optional `cli` extra adds `rich`.
+
 ## Gateway service 0.2.1 - Unreleased
 
 ### Fixed
@@ -29,6 +108,16 @@
 - `docs/CUTOVER.md` is now the single ordered production runbook: database upgrade, workflow refresh, gateway
   deployment, cut-over stages, plaintext-key scrub, retiring n8n (dropping `idx_api_keys_public_usage`) and
   publishing the SDKs. `docs/API.md` points to the `/v1` API and states the gateway's input limit.
+
+## TypeScript SDK (@baalebos/ai) 1.3.0 - Unreleased
+
+### Added
+- `client.complete(messages, { tools, tool_choice, response_format, max_tokens, stop, top_p, seed, model, models,
+  temperature, signal })` returns the raw `/v1` chat completion, `tool_calls` included, with types `Tool`,
+  `ToolCall`, `ToolChoice` and `ChatCompletion`. `Message` accepts the `tool` role, `tool_calls` and
+  `tool_call_id`.
+- `client.listModels()`: `GET /v1/models`.
+- `BaalebosAPIError.code` carries the `/v1` error code (e.g. `'unsupported_feature'`).
 
 ## TypeScript SDK (@baalebos/ai) 1.2.0 - Unreleased
 

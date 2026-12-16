@@ -1,7 +1,48 @@
-/** A chat message, as /v1/chat/completions takes it. `content` may also be OpenAI content parts. */
+/** A chat message, as /v1/chat/completions takes it. `content` may also be OpenAI content parts. Assistant
+ *  messages may carry `tool_calls` (content then null), and tool results use role 'tool' with `tool_call_id`. */
 export interface Message {
-  role: 'system' | 'user' | 'assistant' | (string & {});
-  content: string | Array<{ type?: string; text?: string }>;
+  role: 'system' | 'user' | 'assistant' | 'tool' | (string & {});
+  content: string | Array<{ type?: string; text?: string }> | null;
+  tool_calls?: ToolCall[];
+  tool_call_id?: string;
+  name?: string;
+}
+
+/** A function the model may call (OpenAI format). `parameters` is a JSON Schema object. */
+export interface Tool {
+  type: 'function';
+  function: { name: string; description?: string; parameters?: Record<string, unknown> };
+}
+
+export type ToolChoice = 'auto' | 'none' | 'required' | { type: 'function'; function: { name: string } };
+
+/** A call the model asked for; `arguments` is a JSON string. */
+export interface ToolCall {
+  id: string;
+  type: 'function';
+  function: { name: string; arguments: string };
+}
+
+/** The OpenAI chat.completion object complete() returns. */
+export interface ChatCompletion {
+  id?: string;
+  object?: string;
+  model?: string;
+  choices: Array<{
+    index?: number;
+    message: { role: string; content: string | null; tool_calls?: ToolCall[] };
+    finish_reason?: string | null;
+  }>;
+  usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number } | null;
+  [key: string]: unknown;
+}
+
+/** One entry of GET /v1/models. */
+export interface ModelInfo {
+  id: string;
+  object?: string;
+  owned_by?: string;
+  [key: string]: unknown;
 }
 
 /**

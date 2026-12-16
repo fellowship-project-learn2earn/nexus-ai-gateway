@@ -1,5 +1,5 @@
 /**
- * TypeScript SDK for the Baalebos AI gateway, with the same behaviour as the Python SDK (1.2):
+ * TypeScript SDK for the Baalebos AI gateway, with the same behaviour as the Python SDK (1.3):
  *
  * - no key needed: one is registered on first use and saved (shared with the Python SDK in Node.js), and
  *   registered afresh if the gateway stops recognising it;
@@ -25,7 +25,7 @@ import {
 import { defaultEndpointCache, defaultKeyStore, readEnv } from './storage';
 import type { EndpointCache, KeyStore } from './storage';
 import { buildStructuredMessages, buildStructuredPrompt, parseStructuredResponse } from './structured';
-import type { ApiStyle, ChatResponse, Message, RoutingMode } from './types';
+import type { ApiStyle, ChatCompletion, ChatResponse, Message, ModelInfo, RoutingMode, Tool, ToolChoice } from './types';
 
 export const DEFAULT_API_URL = 'https://gateway.baalebo.xyz/webhook/baalebos-ai';
 export const LEGACY_PATH = '/webhook/baalebos-ai';
@@ -68,6 +68,28 @@ export interface ChatOptions {
   /** Cancels the request. */
   signal?: AbortSignal;
 }
+
+/** Options for complete(): the routing fields plus the OpenAI options it passes through untouched. */
+export interface CompleteOptions {
+  /** One model to use (default 'auto': the gateway picks, with failover). */
+  model?: string;
+  /** An ordered fallback list of models (ignored when `model` is set). */
+  models?: string[];
+  /** Omitted unless given: the provider's default applies. */
+  temperature?: number;
+  tools?: Tool[];
+  tool_choice?: ToolChoice;
+  response_format?: Record<string, unknown>;
+  max_tokens?: number;
+  stop?: string | string[];
+  top_p?: number;
+  seed?: number;
+  /** Cancels the request. */
+  signal?: AbortSignal;
+}
+
+const COMPLETE_OPTIONS = ['tools', 'tool_choice', 'response_format', 'max_tokens', 'stop', 'top_p', 'seed'] as const;
+const COMPLETE_KEYS = new Set<string>([...COMPLETE_OPTIONS, 'model', 'models', 'temperature', 'signal']);
 
 export interface ChatJsonOptions {
   requiredKeys?: string[];
@@ -183,6 +205,26 @@ function v1Payload(messages: Message[], temperature: number | null, o: ChatOptio
   return body;
 }
 
+function completePayload(messages: Message[], options: CompleteOptions): Record<string, unknown> {
+  if (!Array.isArray(messages) || !messages.length || !messages.every((m) => m && typeof m === 'object')) {
+    throw new BaalebosConfigError('messages must be a non-empty array of OpenAI chat messages.');
+  }
+  const unknown = Object.keys(options).filter((k) => !COMPLETE_KEYS.has(k)).sort();
+  if (unknown.length) throw new BaalebosConfigError(`Unsupported option(s) for complete(): ${unknown.join(', ')}.`);
+  const body = v1Payload([...messages], options.temperature ?? null, options, false);
+  for (const key of COMPLETE_OPTIONS) {
+    if (options[key] !== undefined && options[key] !== null) body[key] = options[key];
+  }
+  return body;
+}
+
+function noV1(base: string): BaalebosConfigError {
+  return new BaalebosConfigError(
+    `complete() needs the OpenAI-compatible /v1 API, and the gateway at ${base} serves only the legacy API. ` +
+      'Point BAALEBOS_API_URL at a gateway with /v1, or use chat().',
+  );
+}
+
 function isObject(v: unknown): v is Record<string, any> {
   return !!v && typeof v === 'object' && !Array.isArray(v);
 }
@@ -201,28 +243,38 @@ function isMissingRoute(status: number, data: unknown): boolean {
   return (status === 404 || status === 405) && !(isObject(data) && isObject(data.error));
 }
 
+/** The `code` of an OpenAI-style error object, e.g. 'unsupported_feature'. */
+function errorCode(data: unknown): string | undefined {
+  const code = isObject(data) && isObject(data.error) ? data.error.code : undefined;
+  return code ? String(code) : undefined;
+}
+
 function raiseForStatus(status: number, message: string, url: string, data: unknown): never {
+  const code = errorCode(data);
   if (status === 401) {
     throw new BaalebosAuthError(
       'The gateway rejected your API key. Unset BAALEBOS_API_KEY to use an auto-registered key, or check the key you supplied.',
       401,
+      code,
     );
   }
-  if (status === 429) throw new BaalebosRateLimitError(message || 'Daily request limit reached; it resets at 00:00 UTC.', 429);
+  if (status === 429) {
+    throw new BaalebosRateLimitError(message || 'Daily request limit reached; it resets at 00:00 UTC.', 429, code);
+  }
   if (status === 400 || status === 413 || status === 422) {
-    throw new BaalebosRequestError(message || `The gateway rejected the request (HTTP ${status}).`, status);
+    throw new BaalebosRequestError(message || `The gateway rejected the request (HTTP ${status}).`, status, code);
   }
   if (status === 404) {
-    if (isObject(data) && isObject(data.error)) throw new BaalebosRequestError(message, 404); // /v1: unknown model
+    if (isObject(data) && isObject(data.error)) throw new BaalebosRequestError(message, 404, code); // /v1: unknown model
     throw new BaalebosUnavailableError(
       `Gateway endpoint not found (HTTP 404) at ${url}. The service may be down, or BAALEBOS_API_URL may be wrong.`,
       404,
     );
   }
   if (status >= 500) {
-    throw new BaalebosUnavailableError(message || `The gateway is temporarily unavailable (HTTP ${status}).`, status);
+    throw new BaalebosUnavailableError(message || `The gateway is temporarily unavailable (HTTP ${status}).`, status, code);
   }
-  throw new BaalebosAPIError(`Unexpected response from the gateway (HTTP ${status}): ${message}`, status);
+  throw new BaalebosAPIError(`Unexpected response from the gateway (HTTP ${status}): ${message}`, status, code);
 }
 
 /** The answer text from any shape the gateway has used: text, output, or data.choices[0].message.content. */
@@ -687,6 +739,42 @@ export class BaalebosAI {
       }
     }
     throw last!;
+  }
+
+  /**
+   * One OpenAI chat completion over /v1, returned untouched (`choices`, `usage`, `model`, …). Unlike chat(),
+   * it passes OpenAI options through: `tools`, `tool_choice`, `response_format`, `max_tokens`, `stop`,
+   * `top_p` and `seed`. It is what agents build on:
+   *
+   *     const done = await client.complete(messages, { tools, tool_choice: 'auto' });
+   *     const calls = done.choices[0].message.tool_calls ?? [];
+   *
+   * Needs /v1: throws BaalebosConfigError on a gateway that serves only the legacy API. A gateway with no
+   * provider able to call tools answers 400, a BaalebosRequestError with `code === 'unsupported_feature'`.
+   */
+  async complete(messages: Message[], options: CompleteOptions = {}): Promise<ChatCompletion> {
+    const payload = completePayload(messages, options);
+    if (this.endpoints.active === 'legacy') throw noV1(this.endpoints.base);
+    const sent = await this.send(this.endpoints.v1Url, payload, true, options.signal);
+    if (!sent) throw noV1(this.endpoints.base);
+    return (await parseSuccess(sent)) as ChatCompletion;
+  }
+
+  /** The models the gateway offers (GET /v1/models, which counts no request against your quota). */
+  async listModels(options: { signal?: AbortSignal } = {}): Promise<ModelInfo[]> {
+    const url = this.endpoints.base + '/v1/models';
+    const key = await this.getApiKey();
+    const deadline = new Deadline(Math.min(this.timeoutMs, 15_000), options.signal);
+    let resp: Response;
+    try {
+      resp = await this.fetchImpl(url, { headers: { Authorization: `Bearer ${key}` }, signal: deadline.controller.signal });
+    } catch (err) {
+      deadline.clear();
+      throw deadline.failure(err, url, `Could not reach the gateway (${url})`);
+    }
+    const { data, text } = await readBody({ resp, deadline, key, url });
+    if (resp.status !== 200) raiseForStatus(resp.status, messageFrom(data, text), url, data);
+    return isObject(data) && Array.isArray(data.data) ? (data.data as ModelInfo[]) : [];
   }
 
   /** The gateway's health check. Needs no key. */

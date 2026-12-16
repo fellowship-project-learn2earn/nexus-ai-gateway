@@ -151,6 +151,32 @@ def _v1_payload(messages, temperature, model, models, stream: bool) -> dict:
     return body
 
 
+_COMPLETE_OPTIONS = ("tools", "tool_choice", "response_format", "max_tokens", "stop", "top_p", "seed")
+
+
+def _complete_payload(messages, temperature, model, models, options: dict) -> dict:
+    """A /v1 request body with the OpenAI options complete() passes through (tools, tool_choice, ...)."""
+    if not isinstance(messages, list) or not messages:
+        raise BaalebosConfigError("messages must be a non-empty list of OpenAI chat messages.")
+    unknown = sorted(set(options) - set(_COMPLETE_OPTIONS))
+    if unknown:
+        raise BaalebosConfigError(f"Unsupported option(s) for complete(): {', '.join(unknown)}.")
+    body = _v1_payload(list(messages), temperature, model, models, False)
+    body.update({k: v for k, v in options.items() if v is not None})
+    return body
+
+
+def _no_v1(base: str) -> BaalebosConfigError:
+    return BaalebosConfigError(
+        f"complete() needs the OpenAI-compatible /v1 API, and the gateway at {base} serves only the legacy API. "
+        "Point BAALEBOS_API_URL at a gateway with /v1, or use chat()."
+    )
+
+
+def _models_url(base: str) -> str:
+    return base + "/v1/models"
+
+
 def _message_from(data, text: str) -> str:
     if isinstance(data, dict):
         err = data.get("error")
@@ -168,7 +194,14 @@ def _is_missing_route(status: int, data) -> bool:
     return status in (404, 405) and not (isinstance(data, dict) and isinstance(data.get("error"), dict))
 
 
+def _error_code(data) -> Optional[str]:
+    err = data.get("error") if isinstance(data, dict) else None
+    code = err.get("code") if isinstance(err, dict) else None
+    return str(code) if code else None
+
+
 def _raise_for_status(status: int, message: str, api_url: str, data=None) -> None:
+    code = _error_code(data)
     if status == 401:
         raise BaalebosAuthError(
             "The gateway rejected your API key. Unset BAALEBOS_API_KEY to use an auto-registered "
@@ -176,20 +209,21 @@ def _raise_for_status(status: int, message: str, api_url: str, data=None) -> Non
             status_code=401,
         )
     if status == 429:
-        raise BaalebosRateLimitError(message or "Daily request limit reached; it resets at 00:00 UTC.", 429)
+        raise BaalebosRateLimitError(message or "Daily request limit reached; it resets at 00:00 UTC.", 429, code)
     if status in (400, 413, 422):
-        raise BaalebosRequestError(message or f"The gateway rejected the request (HTTP {status}).", status)
+        raise BaalebosRequestError(message or f"The gateway rejected the request (HTTP {status}).", status, code)
     if status == 404:
         if isinstance(data, dict) and isinstance(data.get("error"), dict):  # /v1: e.g. an unknown model
-            raise BaalebosRequestError(message, 404)
+            raise BaalebosRequestError(message, 404, code)
         raise BaalebosUnavailableError(
             f"Gateway endpoint not found (HTTP 404) at {api_url}. The service may be down, "
             f"or BAALEBOS_API_URL may be wrong.",
             404,
         )
     if status >= 500:
-        raise BaalebosUnavailableError(message or f"The gateway is temporarily unavailable (HTTP {status}).", status)
-    raise BaalebosAPIError(f"Unexpected response from the gateway (HTTP {status}): {message}", status)
+        raise BaalebosUnavailableError(message or f"The gateway is temporarily unavailable (HTTP {status}).", status,
+                                       code)
+    raise BaalebosAPIError(f"Unexpected response from the gateway (HTTP {status}): {message}", status, code)
 
 
 def _extract_text(data) -> str:
@@ -577,6 +611,43 @@ class BaalebosAI:
         assert last is not None
         raise last
 
+    def complete(
+        self,
+        messages: List[dict],
+        *,
+        model: Optional[str] = None,
+        models: Optional[List[str]] = None,
+        temperature: Optional[float] = None,
+        **options: Any,
+    ) -> dict:
+        """One OpenAI chat completion over /v1, returned untouched (``choices``, ``usage``, ``model``, ...).
+
+        Unlike chat(), this passes OpenAI options through: ``tools``, ``tool_choice``, ``response_format``,
+        ``max_tokens``, ``stop``, ``top_p`` and ``seed``. It is what agents build on. It needs /v1 and raises
+        BaalebosConfigError on a gateway that serves only the legacy API.
+        """
+        payload = _complete_payload(messages, temperature, model, models, options)
+        if self._endpoints.active == "legacy":
+            raise _no_v1(self._endpoints.base)
+        resp = self._send(self._endpoints.v1_url, payload, v1=True)
+        if resp is None:
+            raise _no_v1(self._endpoints.base)
+        return _parse_success(resp)
+
+    def list_models(self) -> List[dict]:
+        """The models the gateway offers (GET /v1/models, which counts no request against your quota)."""
+        url = _models_url(self._endpoints.base)
+        try:
+            resp = self._session.get(url, headers={"Authorization": f"Bearer {self.api_key}"},
+                                     timeout=min(self.timeout, 15.0))
+        except requests.RequestException as exc:
+            raise BaalebosConnectionError(
+                f"Could not reach the gateway ({url}): {describe_network_error(exc)}") from exc
+        data = _json_or_none(resp)
+        if resp.status_code != 200:
+            _raise_for_status(resp.status_code, _message_from(data, resp.text), url, data)
+        return list((data or {}).get("data") or [])
+
     def status(self) -> dict:
         return _check_status_with(self._session.get, self._endpoints.legacy_url, min(self.timeout, 10.0))
 
@@ -810,6 +881,39 @@ class AsyncBaalebosAI:
                 last = exc
         assert last is not None
         raise last
+
+    async def complete(
+        self,
+        messages: List[dict],
+        *,
+        model: Optional[str] = None,
+        models: Optional[List[str]] = None,
+        temperature: Optional[float] = None,
+        **options: Any,
+    ) -> dict:
+        """Async BaalebosAI.complete(): one raw OpenAI chat completion over /v1, with tools and other options."""
+        payload = _complete_payload(messages, temperature, model, models, options)
+        if self._endpoints.active == "legacy":
+            raise _no_v1(self._endpoints.base)
+        resp = await self._send(self._endpoints.v1_url, payload, v1=True)
+        if resp is None:
+            raise _no_v1(self._endpoints.base)
+        return _parse_success(resp)
+
+    async def list_models(self) -> List[dict]:
+        """The models the gateway offers (GET /v1/models; counts no request)."""
+        key = await self._ensure_key()
+        url = _models_url(self._endpoints.base)
+        try:
+            resp = await self._client().get(url, headers={"Authorization": f"Bearer {key}"},
+                                            timeout=min(self.timeout, 15.0))
+        except httpx.HTTPError as exc:
+            raise BaalebosConnectionError(
+                f"Could not reach the gateway ({url}): {describe_network_error(exc)}") from exc
+        data = _json_or_none(resp)
+        if resp.status_code != 200:
+            _raise_for_status(resp.status_code, _message_from(data, resp.text), url, data)
+        return list((data or {}).get("data") or [])
 
     async def status(self) -> dict:
         url = _health_url(self._endpoints.legacy_url)

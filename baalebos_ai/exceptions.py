@@ -34,9 +34,11 @@ class BaalebosAPIError(BaalebosError):
     """Raised when the gateway responded, but with an error status
     (401 Unauthorized, 429 rate-limited, 5xx server error, etc.)."""
 
-    def __init__(self, message: str, status_code: int = None):
+    def __init__(self, message: str, status_code: int = None, code: str = None):
         super().__init__(message)
         self.status_code = status_code
+        #: the machine-readable error code /v1 sends (e.g. "unsupported_feature", "model_not_found"), if any
+        self.code = code
 
 
 class BaalebosAuthError(BaalebosAPIError):

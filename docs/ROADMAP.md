@@ -98,49 +98,57 @@ Slice 1 shipped in `gateway/`; see [gateway/README.md](../gateway/README.md).
 
 ## Phase 2: `ai` as an everyday CLI
 
+Delivered in 1.3.0; see [CLI.md](CLI.md).
+
 - **P1, streaming output:**
   - [x] Render tokens as they arrive (1.2.0).
-  - [ ] When stdout is a TTY, render Markdown and code with `rich`; when piped, print plain text.
+  - [x] When stdout is a TTY, render Markdown and code with `rich` (the optional `cli` extra); when piped, print
+    plain text.
 - **P1, context injection:**
-  - `@path` file references in prompts;
-  - `--diff`, which attaches `git diff --staged`;
-  - `--tree`, which attaches a repository outline;
-  - project conventions loaded from `AGENTS.md` / `.ai.md`.
+  - [x] `@path` file references in prompts, with line ranges, globs and directories.
+  - [x] `--diff` attaches `git diff --staged` (`--diff=all`, or any range).
+  - [x] `--tree` attaches a repository outline.
+  - [x] Project conventions are loaded from `AGENTS.md` / `.ai.md`.
 - **P1, sessions:**
-  - `ai` with no arguments opens a REPL, and `ai -c` continues the last session;
-  - history is kept in `~/.local/share/baalebos_ai/history.db` (SQLite).
-- **P1, shell assistant:** `ai -x "<task>"` proposes a command, explains its flags, then asks
-  `[Run / Edit / Copy / Cancel]`.
+  - [x] `ai` with no arguments (or `ai chat`) opens a REPL, and `ai -c` continues the last session.
+  - [x] History is kept in `~/.local/share/baalebos_ai/history.db` (SQLite).
+- **P1, shell assistant:** [x] `ai -x "<task>"` proposes a command, explains it, then asks
+  `[Run / Edit / Copy / Quit]`.
 - **P2, bring your own key (BYOK):**
-  - Local provider profiles, set with `ai config set groq.key ...`.
-  - When the shared gateway returns 429, the CLI falls back to the user's own keys.
+  - [x] Profiles in `config.toml` can point at any OpenAI-compatible endpoint, with the key read from an
+    environment variable.
+  - [x] When the shared gateway returns 429, a profile's `fallback` chain switches to the user's own endpoint.
 - **Accept:**
-  - `ai "..." | cat` emits no ANSI codes.
-  - A streamed response shows its first token in under 1.5 s with a warm pool.
+  - [x] `ai "..." | cat` emits no ANSI codes (tested).
+  - [ ] A streamed response shows its first token in under 1.5 s with a warm pool. This needs measuring against
+    production.
 
 ## Phase 3: coding agent
 
+Delivered in 1.3.0; see [AGENT.md](AGENT.md).
+
 - **P2, tool-calling normalisation:**
-  - Normalise OpenAI-style `tools` / `tool_calls` across providers.
-  - Models with unreliable native tool calling fall back to a ReAct JSON schema, building on
+  - [x] OpenAI-style `tools` / `tool_calls` work across providers: the gateway translates them, and the SDK exposes
+    `complete()`.
+  - [x] Models without native tool calling fall back to a JSON tool protocol, building on
     `baalebos_ai/structured.py`.
 - **P2, agent runtime** (`baalebos_ai/agent/`):
-  - a bounded PLAN → TOOL_CALL → OBSERVE → VERIFY → RESPOND loop;
-  - `max_steps`, plus token and request budgets.
+  - [x] A bounded tool-calling loop with `max_steps`, plus token and request budgets.
 - **P2, tools:**
-  - `read_file` (by line range), `list_dir` / `glob` and `grep`;
-  - `edit_file` (search and replace, or a unified-diff patch);
-  - `run_command` (with a timeout and truncated output);
-  - `git_status` and `git_diff`;
-  - an MCP client configured in `~/.config/baalebos_ai/config.toml`.
+  - [x] `read_file` (by line range), `list_dir` / `glob` and `grep`.
+  - [x] `edit_file` (exact search and replace).
+  - [ ] `edit_file` taking a unified-diff patch.
+  - [x] `run_command` (with a timeout and truncated output).
+  - [x] `git_status` and `git_diff`.
+  - [x] An MCP client (stdio) configured in `~/.config/baalebos_ai/config.toml`.
 - **P2, quota engineering:**
-  - Tiered sub-routing: strong models plan and edit, while fast 8B models summarise and triage.
-  - Pin one provider for a whole session, and hand off on a 429 or 5xx.
-  - Compact old tool output after 3–4 turns.
+  - [ ] Tiered sub-routing: strong models plan and edit, while fast 8B models summarise and triage.
+  - [x] Pin one provider for a whole session, and hand off on a 429 or 5xx.
+  - [x] Compact old tool output after 4 turns.
 - **P2, permissions:**
-  - Reads run automatically.
-  - Edits show a diff preview first.
-  - `run_command` needs explicit approval or a command allowlist.
-  - `--yolo` is allowed only inside ephemeral containers.
+  - [x] Reads run automatically.
+  - [x] Edits show a diff preview first.
+  - [x] `run_command` needs explicit approval or a command allowlist.
+  - [x] `--yes` is allowed only inside the ephemeral Docker sandbox.
 - **P2, evaluation harness:** 15–20 real repository tasks, measuring patch correctness, tool-schema compliance and
   failover in the middle of a task, across providers.

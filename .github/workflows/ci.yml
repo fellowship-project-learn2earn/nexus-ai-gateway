@@ -31,10 +31,8 @@ jobs:
         run: vermin --target=3.9- --no-tips --violations baalebos_ai
       # Docker Hub refuses anonymous pulls from shared runners at times ("toomanyrequests"). The sandbox tests'
       # image comes from Google's public Docker Hub mirror instead; tagged locally, the sandbox uses it as is.
-      - name: Fetch the sandbox test image (Docker Hub mirror)
-        run: |
-          docker pull mirror.gcr.io/library/alpine:3.20
-          docker tag mirror.gcr.io/library/alpine:3.20 alpine:3.20
+      - name: Fetch the sandbox test image
+        run: .github/scripts/pull-image.sh alpine:3.20
       - name: Tests
         run: pytest -q
       - name: Build and check the distribution
@@ -112,8 +110,7 @@ jobs:
         run: pytest -q -rs
       - name: Docker image builds
         run: |
-          docker pull mirror.gcr.io/library/python:3.12-slim
-          docker tag mirror.gcr.io/library/python:3.12-slim python:3.12-slim
+          .github/scripts/pull-image.sh python:3.12-slim
           docker build -f gateway/Dockerfile -t nexus-gateway:ci .
 
   # Single gate. Named "build" because the previous workflow's job had that name, so a branch-protection

@@ -95,16 +95,16 @@ def test_edit_needs_approval_and_a_unique_match(project):
     edit = {"path": "src/app.py", "old_text": "a - b", "new_text": "a + b"}
     assert tb.call("edit_file", edit).startswith("denied")
     assert "a - b" in (project / "src" / "app.py").read_text()
-    assert tb.call("edit_file", edit) == "edited src/app.py (+0 lines)"
+    assert tb.call("edit_file", edit) == "edited src/app.py (+1 -1 lines)"
     assert "a + b" in (project / "src" / "app.py").read_text()
-    assert tb.activity.edited == {"src/app.py": 0} and tb.activity.denied == ["edited src/app.py"]
+    assert tb.activity.edited == {"src/app.py": [1, 1]} and tb.activity.denied == ["edited src/app.py"]
     assert "appears 2 times" in tb.call("edit_file", {"path": "src/app.py", "old_text": "b", "new_text": "x"})
     assert "was not found" in tb.call("edit_file", {"path": "src/app.py", "old_text": "zzz", "new_text": "x"})
 
 
 def test_always_and_auto_approve_edits(project):
     tb = toolbox(project, "a")
-    assert tb.call("write_file", {"path": "new/one.txt", "content": "1\n"}) == "created new/one.txt (+1 lines)"
+    assert tb.call("write_file", {"path": "new/one.txt", "content": "1\n"}) == "created new/one.txt (+1 -0 lines)"
     assert tb.call("write_file", {"path": "new/two.txt", "content": "2\n"}).startswith("created")
     assert len(tb.permissions.ask.questions) == 1
     assert toolbox(project, auto=True).call("write_file", {"path": "x.txt", "content": ""}) == "x.txt: no change"

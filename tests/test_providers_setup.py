@@ -135,6 +135,25 @@ def test_models_for_a_provider(monkeypatch, capsys):
     assert rec.urls == ["https://api.groq.com/openai/v1/models"]
 
 
+def test_models_follows_the_active_profile(monkeypatch, capsys):
+    monkeypatch.setenv("GROQ_API_KEY", "gk")
+    import baalebos_ai.cli.commands as commands_mod
+    monkeypatch.setattr(commands_mod.config_mod, "load", lambda: Config({"defaults": {"profile": "groq"}}))
+    rec = Recorder([FakeResponse(200, {"data": [{"id": "llama-a"}]})])
+    monkeypatch.setattr(requests, "get", rec)
+    assert main(["models"]) == 0                                 # no -p: the default profile, not the gateway
+    assert capsys.readouterr().out.splitlines() == ["llama-a"]
+    assert rec.urls == ["https://api.groq.com/openai/v1/models"]
+
+
+def test_short_cuts_at_a_word_boundary():
+    msg = "Could not reach the gateway (https://example.test/health): could not connect (is the URL right?)"
+    out = setup_mod._short(msg, 80)
+    assert len(out) <= 80 and out.endswith("…") and msg.startswith(out[:-1])
+    assert out[:-1].rstrip() == out[:-1] and msg[len(out) - 1] in " ,;:("   # ends on a whole word
+    assert setup_mod._short("  two\n lines ", 20) == "two lines"
+
+
 def test_profile_checks_report_missing_keys(monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", "gk")
     cfg = Config({"defaults": {"profile": "default"},

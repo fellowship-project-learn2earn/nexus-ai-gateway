@@ -301,8 +301,8 @@ chain = ["fast", "gemini", "gateway"]     # tried in order on a rate limit, outa
 ## Other commands
 
 ```bash
-ai models                # the models the gateway offers (--json for the raw list; not counted against your quota)
-ai models -p groq        # the models a provider or profile offers
+ai models                # the active profile's models: the gateway's, or your default profile's (--json for the raw list)
+ai models -p groq        # the models a provider or profile offers (-p gateway: the gateway's, not counted against your quota)
 ai doctor                # version, gateway URL and health, key, profiles (and missing keys), config, rich,
                          # Docker, git, MCP servers
 ai --status              # just the gateway health check

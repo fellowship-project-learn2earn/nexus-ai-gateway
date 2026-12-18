@@ -76,7 +76,7 @@ def _summary(ui: Renderer, result, toolbox: Toolbox, runner_desc: str) -> None:
              + (f", {result.tokens:,} tokens" if result.tokens else "")
              + (f", model {result.model}" if result.model else "") + f"; commands ran on {runner_desc}"]
     if act.edited:
-        lines.append("Files changed: " + ", ".join(f"{p} ({'+' if d >= 0 else ''}{d})" for p, d in act.edited.items()))
+        lines.append("Files changed: " + ", ".join(f"{p} (+{a} -{r})" for p, (a, r) in act.edited.items()))
     if act.commands:
         lines.append(f"Commands run: {len(act.commands)}")
     if act.denied:
@@ -118,7 +118,9 @@ def _undo(args: argparse.Namespace, ui: Renderer, root: Path, can_ask: bool) -> 
             ui.note(f"Nothing to undo: {cp.root} already matches the checkpoint of session {session.id}.")
             return EXIT_OK
         verbs = {"M": "restore", "A": "delete ", "D": "recreate"}
-        ui.note(f"Undo session {session.id} ({session.title}) in {cp.root}:")
+        redoing = bool(meta.get("undone"))     # the checkpoint holds the agent's own changes: this is a redo
+        action = "Redo" if redoing else "Undo"
+        ui.note(f"{action} session {session.id} ({session.title}) in {cp.root}:")
         for status, path in todo:
             ui.out.write(f"  {verbs.get(status, status)}  {path}\n")
         if cp.kind == "files":
@@ -127,16 +129,18 @@ def _undo(args: argparse.Namespace, ui: Renderer, root: Path, can_ask: bool) -> 
             if not can_ask:
                 ui.error("Not a terminal: add --yes to undo without asking.")
                 return EXIT_USAGE
-            if not input("Undo these changes? [y/N] ").strip().lower().startswith("y"):
+            if not input(f"{action} these changes? [y/N] ").strip().lower().startswith("y"):
                 ui.note("Nothing changed.")
                 return EXIT_OK
         try:
             redo, done = checkpoint.restore(cp, data_dir())
         except (checkpoint.CheckpointError, OSError) as exc:
-            ui.error(f"Undo failed: {exc}")
+            ui.error(f"{action} failed: {exc}")
             return EXIT_ERROR
-        store.set_meta(session.id, checkpoint=redo.to_meta())
-        ui.note(f"Undone ({len(done)} files). To redo, run `ai agent --undo {session.id}` again.")
+        store.set_meta(session.id, checkpoint=redo.to_meta(), undone=not redoing)
+        files = f"{len(done)} file{'' if len(done) == 1 else 's'}"
+        again = "undo" if redoing else "redo"
+        ui.note(f"{'Redone' if redoing else 'Undone'} ({files}). To {again}, run `ai agent --undo {session.id}` again.")
         return EXIT_OK
 
 
@@ -230,7 +234,7 @@ def main(argv: List[str]) -> int:
                 store.append(session_id, *new)
                 saved["count"] = len(clean)
             if state["checkpoint"] is not None:
-                store.set_meta(session_id, checkpoint=state["checkpoint"].to_meta())
+                store.set_meta(session_id, checkpoint=state["checkpoint"].to_meta(), undone=False)
 
         def take_checkpoint() -> None:
             if store is None or not history_enabled(args, cfg):

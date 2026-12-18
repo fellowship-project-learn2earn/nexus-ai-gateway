@@ -196,10 +196,15 @@ def test_agent_run_then_undo_and_redo(monkeypatch, repo, no_docker, capsys):
     assert f"ai agent --undo {session.id}" in err
     assert ai_main(["agent", "--root", str(repo), "--undo"]) == 0
     out, err = capsys.readouterr()
-    assert "restore  src/app.py" in out and "Undone (1 files)" in err
+    assert "restore  src/app.py" in out and "Undone (1 file). To redo" in err
     assert "a - b" in (repo / "src" / "app.py").read_text()
     assert ai_main(["agent", "--root", str(repo), "--undo", str(session.id), "--yes"]) == 0   # redo
+    err = capsys.readouterr().err
+    assert f"Redo session {session.id}" in err and "Redone (1 file). To undo" in err
     assert "a + b" in (repo / "src" / "app.py").read_text()
+    assert ai_main(["agent", "--root", str(repo), "--undo", "--yes"]) == 0                    # and undo again
+    assert "Undone (1 file)" in capsys.readouterr().err
+    assert "a - b" in (repo / "src" / "app.py").read_text()
 
 
 def test_undo_without_checkpoint_or_terminal(monkeypatch, repo, no_docker, capsys):

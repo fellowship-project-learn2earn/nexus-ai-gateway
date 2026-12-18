@@ -17,21 +17,30 @@ from .common import EXIT_ERROR, EXIT_OK, interactive, run_safely
 FREE_KEYS = ["groq", "gemini", "cerebras", "openrouter", "mistral"]
 
 
+def _short(text: str, limit: int) -> str:
+    """text on one line, cut at a word boundary to at most `limit` characters, with an ellipsis if cut."""
+    text = " ".join(text.split())
+    if len(text) <= limit:
+        return text
+    cut = text[:limit - 1].rsplit(" ", 1)[0] if " " in text[:limit - 1] else text[:limit - 1]
+    return cut.rstrip(" ,;:(") + "…"
+
+
 def _check_gateway() -> Tuple[bool, str]:
     try:
         status = check_status(timeout=6)
         return True, str(status.get("status", "ok"))
     except BaalebosError as exc:
-        return False, str(exc)[:120]
+        return False, _short(str(exc), 120)
 
 
 def _check_provider(p: Provider, model: str) -> Tuple[bool, str]:
     backend = DirectBackend(p.name, p.base_url, model, p.key_env, temperature=0, timeout=30, max_retries=0)
     try:
         answer = backend.chat([{"role": "user", "content": "Reply with the single word OK."}])
-        return True, f"answered ({answer.strip()[:20] or 'empty'})"
+        return True, f"answered ({_short(answer, 20) or 'empty'})"
     except BaalebosError as exc:
-        return False, str(exc)[:160]
+        return False, _short(str(exc), 160)
     finally:
         backend.close()
 

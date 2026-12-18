@@ -58,6 +58,14 @@ Python SDK and `ai` CLI. Additive: every command, flag and setting of 1.3 works 
 - The error for an unavailable model service now reads "Unavailable: …" (it was "Gateway unavailable: …", which
   was wrong for direct providers), and suggests `ai doctor` and `-p`.
 - Agent sessions gain a `meta` column (checkpoints); existing history databases are upgraded in place.
+### Fixed
+- `ai models` without `-p` lists the active profile's models (the one `ai setup` saved), not the gateway's;
+  `-p gateway` still lists the gateway's.
+- The agent's summary and edit results count lines added and removed (`calc.py (+1 -1)`); a one-line fix
+  used to read `+0`.
+- Running `ai agent --undo` a second time says it redoes the change (`Redo session …`, `Redone (1 file)`),
+  and file counts are singular where they should be.
+- `ai setup` shortens long error messages at a word boundary, with an ellipsis, instead of mid-word.
 
 ## [1.3.0] - Unreleased
 

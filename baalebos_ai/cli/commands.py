@@ -149,13 +149,17 @@ def _history(argv: List[str], ui: Renderer) -> int:
 
 # ---- ai models -------------------------------------------------------------------------------------------
 def _models(argv: List[str], ui: Renderer) -> int:
-    p = argparse.ArgumentParser(prog="ai models", description="List the models the gateway (or a provider) offers.")
-    p.add_argument("-p", "--profile", help="list a profile's or built-in provider's models (e.g. groq, ollama)")
+    p = argparse.ArgumentParser(prog="ai models", description="List the models the active profile (default: the "
+                                "gateway) or a named profile offers.")
+    p.add_argument("-p", "--profile", help="list a profile's or built-in provider's models (e.g. groq, ollama); "
+                   "`-p gateway` lists the gateway's. Default: the active profile")
     p.add_argument("--json", action="store_true", help="print the raw list")
     args = p.parse_args(argv)
 
     def go() -> int:
-        models = _models_for(args.profile)
+        from ..profiles import active_profile
+
+        models = _models_for(active_profile(config_mod.load(), args.profile))
         if args.json:
             print(json.dumps(models, indent=2))
             return EXIT_OK

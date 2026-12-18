@@ -13,7 +13,7 @@ import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Protocol
+from typing import Any, Callable, Dict, List, Optional, Protocol, Tuple
 
 from .permissions import Permissions
 from .sandbox import truncate_output
@@ -119,9 +119,20 @@ READ_ONLY = {"read_file", "list_dir", "glob", "grep", "git_status", "git_diff"}
 @dataclass
 class Activity:
     """What the run changed, for the closing summary."""
-    edited: Dict[str, int] = field(default_factory=dict)   # path -> net lines changed (+/-)
+    edited: Dict[str, List[int]] = field(default_factory=dict)   # path -> [lines added, lines removed]
     commands: List[str] = field(default_factory=list)
     denied: List[str] = field(default_factory=list)
+
+
+def line_changes(before: str, after: str) -> Tuple[int, int]:
+    """(lines added, lines removed) between two versions of a text, as a diff counts them."""
+    added = removed = 0
+    matcher = difflib.SequenceMatcher(None, before.splitlines(), after.splitlines(), autojunk=False)
+    for op, i1, i2, j1, j2 in matcher.get_opcodes():
+        if op != "equal":
+            removed += i2 - i1
+            added += j2 - j1
+    return added, removed
 
 
 def _is_binary(path: Path) -> bool:
@@ -286,10 +297,16 @@ class Toolbox:
         self.before_write(p)
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(after, encoding="utf-8")
-        delta = after.count("\n") - before.count("\n")
-        self.activity.edited[rel] = self.activity.edited.get(rel, 0) + delta
+        added, removed = self._record(rel, before, after)
         self.on_event("edit", rel)
-        return f"{action} {rel} ({'+' if delta >= 0 else ''}{delta} lines)"
+        return f"{action} {rel} (+{added} -{removed} lines)"
+
+    def _record(self, rel: str, before: str, after: str) -> Tuple[int, int]:
+        added, removed = line_changes(before, after)
+        total = self.activity.edited.setdefault(rel, [0, 0])
+        total[0] += added
+        total[1] += removed
+        return added, removed
 
     def _t_edit_file(self, path: str, old_text: str, new_text: str, replace_all: bool = False) -> str:
         p = self.ws.resolve(path)
@@ -358,8 +375,7 @@ class Toolbox:
             else:
                 p.parent.mkdir(parents=True, exist_ok=True)
                 p.write_text(after, encoding="utf-8")
-            delta = (after or "").count("\n") - (before or "").count("\n")
-            self.activity.edited[rel] = self.activity.edited.get(rel, 0) + delta
+            self._record(rel, before or "", after or "")
             self.on_event("edit", rel)
         summary = ", ".join(f"{r} ({'deleted' if a is None else 'created' if b is None else 'patched'})"
                             for (_, b, a), r in zip(changes, rels))

@@ -76,8 +76,13 @@ def test_failure_injection_and_keep(tmp_path):
                       base=tmp_path)
     assert result.passed and result.workdir and (tmp_path / result.workdir).is_dir()
     assert "complete" not in backend.__dict__        # the injection is undone afterwards
-    result = run_task(task, Scripted(*solver(task)), HostRunner, python=sys.executable, inject_429=3, retries=2,
+    # the injected 429s say "retry after 0.01s", so they are waited out without using up `retries` ...
+    result = run_task(task, Scripted(*solver(task)), HostRunner, python=sys.executable, inject_429=5, retries=0,
                       base=tmp_path)
+    assert result.passed
+    # ... until the wait budget is spent; then `retries` applies, and the run stops when they run out
+    result = run_task(task, Scripted(*solver(task)), HostRunner, python=sys.executable, inject_429=3, retries=2,
+                      rate_limit_wait=0, base=tmp_path)
     assert not result.passed and result.stopped == "provider_error" and "injected" in result.error
 
 

@@ -34,7 +34,7 @@ ai setup                         # checks each source with a one-word request, t
 
 ```text
   gateway        unavailable  (Could not reach the gateway ...)
-  groq           ok  llama-3.3-70b-versatile via $GROQ_API_KEY  (answered (OK))
+  groq           ok  qwen/qwen3.8-27b via $GROQ_API_KEY  (answered (OK))
   ollama         ok  qwen2.5-coder:7b via http://localhost:11434/v1  (answered (OK))
 Use groq -> ollama (first available answers)? [Y]es / [n]o / or type an order, e.g. groq,ollama:
 Saved profile 'default' = groq -> ollama as the default (~/.config/baalebos_ai/config.toml).
@@ -45,12 +45,17 @@ It writes a `default` profile with `chain = ["groq", "ollama"]` and sets `defaul
 to the next (before any part of an answer arrives). `--yes` accepts without asking, `--no-check` skips the test
 requests, and `--name` names the profile. Run it again whenever your keys change.
 
+Providers retire models. Before testing a provider, `ai setup` checks that it still offers the preset's default
+model. If not, it uses the preset's first listed alternative that is still offered and saves it as the profile's
+`model`. To choose a model yourself for one run, use `-p groq --model openai/gpt-oss-20b`; to keep it, use `ai
+config set profiles.groq.model openai/gpt-oss-20b`. `ai models -p groq` lists what is offered.
+
 If nothing is found, it lists where to get a free key. Built-in providers (usable as `-p NAME` with nothing in
 config.toml):
 
 | Provider | Key variable | Default model |
 |---|---|---|
-| `groq` | `GROQ_API_KEY` | `llama-3.3-70b-versatile` |
+| `groq` | `GROQ_API_KEY` | `qwen/qwen3.8-27b` |
 | `cerebras` | `CEREBRAS_API_KEY` | `llama-3.3-70b` |
 | `gemini` | `GEMINI_API_KEY` or `GOOGLE_API_KEY` | `gemini-2.5-flash` |
 | `mistral` | `MISTRAL_API_KEY` | `mistral-small-latest` |
@@ -263,7 +268,7 @@ temperature = 0.2
 
 [profiles.mygroq]                         # bring your own key
 base_url = "https://api.groq.com/openai/v1"
-model = "llama-3.3-70b-versatile"
+model = "qwen/qwen3.8-27b"
 api_key_env = "GROQ_API_KEY"              # the NAME of the variable holding the key; keys are never stored here
 
 [profiles.shared]                         # the shared gateway first, your own key when its quota runs out

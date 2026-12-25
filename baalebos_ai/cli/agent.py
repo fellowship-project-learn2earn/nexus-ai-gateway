@@ -277,6 +277,7 @@ def main(argv: List[str]) -> int:
                           network="on" if (not runner.sandboxed or runner.network) else "OFF (no internet access)",
                           on_step=event, on_messages=persist, confirm_continue=keep_going,
                           retries=int(cfg.agent("retries") if cfg.agent("retries") is not None else 2),
+                          rate_limit_wait=float(cfg.agent("rate_limit_wait")),
                           context_chars=int(cfg.agent("context_chars") or 120_000),
                           busy=lambda: ui.status("Thinking…"))
             ui.note(f"Agent {'planning' if args.plan else 'working'} in {root} — commands run on "

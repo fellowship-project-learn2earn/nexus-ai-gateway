@@ -12,7 +12,9 @@ written to the config file.
 """
 from __future__ import annotations
 
+import email.utils
 import os
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterator, List, Optional
@@ -33,6 +35,28 @@ __all__ = ["Backend", "DirectBackend", "FallbackBackend", "GatewayBackend", "Opt
            "build_backend", "text_of"]
 
 _RETRY_STATUSES = (502, 503, 504)
+# "Please try again in 7.98s", "in 802.5ms", "in 1m2.5s": providers put the wait in the message as well
+_TRY_AGAIN = re.compile(r"try again in\s+(?:(\d+)m)?\s*(?:(\d+(?:\.\d+)?)(ms|s))?", re.I)
+
+
+def retry_after(headers: Any, message: str) -> Optional[float]:
+    """Seconds the provider asks us to wait: its Retry-After header (seconds or an HTTP date), else a
+    "try again in ..." phrase in the error message. None when it says nothing."""
+    value = (headers or {}).get("Retry-After") if hasattr(headers, "get") else None
+    if value:
+        try:
+            return max(0.0, float(value))
+        except ValueError:
+            when = email.utils.parsedate_to_datetime(value) if value else None
+            if when is not None:
+                return max(0.0, when.timestamp() - time.time())
+    match = _TRY_AGAIN.search(message or "")
+    if match and (match.group(1) or match.group(2)):
+        seconds = float(match.group(1) or 0) * 60
+        if match.group(2):
+            seconds += float(match.group(2)) / (1000 if match.group(3).lower() == "ms" else 1)
+        return seconds
+    return None
 _sleep = time.sleep  # indirection so tests don't wait
 
 # errors that mean "this backend can't serve you right now; another one might"
@@ -54,6 +78,7 @@ class Options:
     """Generation settings after flags, environment, profile and [defaults] are merged."""
     model: Optional[str] = None
     models: List[str] = field(default_factory=list)
+    model_flag: Optional[str] = None   # --model as typed; overrides the model of the profile named with -p
     mode: str = "auto"
     temperature: Optional[float] = 0.7
     system: str = ""
@@ -154,7 +179,12 @@ class DirectBackend(Backend):
             break
         if resp.status_code != 200:
             data = _json_or_none(resp)
-            _raise_for_status(resp.status_code, _message_from(data, resp.text), self.url, data)
+            message = _message_from(data, resp.text)
+            try:
+                _raise_for_status(resp.status_code, message, self.url, data)
+            except SWITCHABLE as exc:
+                exc.retry_after = retry_after(getattr(resp, "headers", None), message)  # type: ignore[attr-defined]
+                raise
         return resp
 
     def stream(self, messages: List[dict]) -> Iterator[str]:
@@ -252,8 +282,10 @@ def active_profile(cfg: Config, flag: Optional[str] = None) -> Optional[str]:
     return None if name in (None, "", "gateway") else name
 
 
-def _single(cfg: Config, name: str, profile: Dict[str, Any], opts: Options) -> Backend:
-    """One profile as one backend (its own `fallback`/`chain` are not followed here)."""
+def _single(cfg: Config, name: str, profile: Dict[str, Any], opts: Options,
+            model_flag: Optional[str] = None) -> Backend:
+    """One profile as one backend (its own `fallback`/`chain` are not followed here). `model_flag` (--model)
+    replaces the profile's and preset's model."""
     from .providers import PROVIDERS
 
     preset = PROVIDERS.get(str(profile.get("provider") or ""))
@@ -262,7 +294,7 @@ def _single(cfg: Config, name: str, profile: Dict[str, Any], opts: Options) -> B
                                   f"(built in: {', '.join(PROVIDERS)}).")
     base_url = profile.get("base_url") or (preset.base_url if preset else None)
     if base_url:
-        model = profile.get("model") or (preset.model if preset else None) or opts.model or ""
+        model = model_flag or profile.get("model") or (preset.model if preset else None) or opts.model or ""
         if model == "auto" and preset:
             model = preset.model
         key_env = profile.get("api_key_env") or (preset.key_env if preset else None)
@@ -295,6 +327,7 @@ def build_backend(cfg: Config, opts: Options, profile_name: Optional[str] = None
             chain.append(GatewayBackend(opts, name="gateway"))
             break
         profile = cfg.profile(name)
-        chain.append(_single(cfg, name, profile, opts))
+        # --model applies to the profile you named, not to the fallbacks behind it (other providers)
+        chain.append(_single(cfg, name, profile, opts, opts.model_flag if name == profile_name else None))
         name = profile.get("fallback")
     return chain[0] if len(chain) == 1 else FallbackBackend(chain, on_switch)

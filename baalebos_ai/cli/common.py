@@ -33,7 +33,8 @@ def add_generation_flags(p: argparse.ArgumentParser) -> None:
     g.add_argument("--mode", default=None,
                    help="auto (default) tries providers in order; also manual, fanout, fallback. "
                         "Unknown values behave like auto")
-    g.add_argument("--model", help='provider id, e.g. "groq-llama-3.3-70b" (default: auto)')
+    g.add_argument("--model", help='the gateway\'s provider id (e.g. "groq-llama-3.3-70b"), or with -p a model of that '
+                   'provider (e.g. -p groq --model openai/gpt-oss-20b). Default: auto')
     g.add_argument("--models", help="comma-separated provider ids to try in this order (with --mode fallback)")
     g.add_argument("-t", "--temperature", type=float, default=None, help="0 to 1 (default 0.7)")
     g.add_argument("-s", "--system", help="instructions for the model, sent as a system message")
@@ -93,6 +94,7 @@ def resolve_options(args: argparse.Namespace, cfg: config_mod.Config) -> Options
     return Options(
         model=pick(getattr(args, "model", None), "model"),
         models=model_list,
+        model_flag=getattr(args, "model", None),
         mode=pick(getattr(args, "mode", None), "mode") or "auto",
         temperature=temperature,
         system=pick(getattr(args, "system", None), "system") or "",

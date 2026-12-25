@@ -6,7 +6,7 @@ import subprocess
 import pytest
 from test_agent import Answers, FakeRunner, Scripted, reply, toolbox, ui, use_backend
 
-from baalebos_ai import BaalebosRequestError, BaalebosUnavailableError
+from baalebos_ai import BaalebosRateLimitError, BaalebosRequestError, BaalebosUnavailableError
 from baalebos_ai.agent import Agent, Permissions, Toolbox, Workspace
 from baalebos_ai.agent import checkpoint as cpmod
 from baalebos_ai.agent.loop import fit_messages
@@ -94,6 +94,32 @@ def test_provider_errors_are_retried_then_stop_cleanly(project):
     result = Agent(backend, toolbox(project), retries=2, sleep=slept.append,
                    on_messages=lambda m: saved.append(len(m))).run("x")
     assert result.stopped == "provider_error" and "down" in result.error and saved
+
+
+def limited(seconds):
+    exc = BaalebosRateLimitError("Rate limit reached on tokens per minute", 429)
+    exc.retry_after = seconds
+    return exc
+
+
+def test_rate_limits_with_a_wait_are_waited_out_without_using_retries(project):
+    slept = []
+    # a free tier's per-minute limit: four in a row, each saying how long to wait; retries=0 doesn't matter
+    backend = Scripted(*[limited(8.0)] * 4, reply("done"))
+    result = Agent(backend, toolbox(project), retries=0, sleep=slept.append).run("x")
+    assert result.final == "done" and slept == [8.5] * 4
+    # the waits stop at the budget; then the plain retries apply, and the run stops cleanly
+    slept.clear()
+    backend = Scripted(*[limited(50.0)] * 5)
+    result = Agent(backend, toolbox(project), retries=1, rate_limit_wait=120, sleep=slept.append).run("x")
+    assert result.stopped == "provider_error" and slept == [50.5, 50.5, 30.0]
+
+
+def test_long_or_unknown_rate_limits_are_not_waited_for(project):
+    slept = []
+    backend = Scripted(limited(3600.0), limited(None), limited(3600.0))   # a daily cap, or no hint at all
+    result = Agent(backend, toolbox(project), retries=2, sleep=slept.append).run("x")
+    assert result.stopped == "provider_error" and slept == [30.0, 4.0]
 
 
 def test_errors_still_save_the_transcript(project):

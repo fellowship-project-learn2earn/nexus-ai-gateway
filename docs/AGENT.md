@@ -185,9 +185,13 @@ saved too, so running `--undo` again redoes. Checkpoints are kept with the sessi
 
 ## Reliability: retries and long runs
 
-- **Provider errors.** A rate limit, outage or dropped connection is retried, `agent.retries` times (default 2)
-  with backoff (2 s, 4 s, …; a provider's `Retry-After` is honoured, up to 30 s). With a `chain` profile, the next
-  provider in the chain is tried first. If every attempt fails, the run stops with *the model provider kept
+- **Rate limits.** When a provider says how long to wait (its `Retry-After` header, or "try again in 7.98s" in
+  the error, as Groq's free tier does for its tokens-per-minute limit), the agent waits that long plus half a
+  second and tries again, for up to `agent.rate_limit_wait` seconds in all (default 120). These waits don't use
+  up `agent.retries`. A wait of more than a minute, such as a daily cap, isn't waited for.
+- **Provider errors.** Any other rate limit, outage or dropped connection is retried `agent.retries` times
+  (default 2), with backoff of 2 s, 4 s and so on, up to 30 s. With a `chain` profile, the next provider in the
+  chain is tried first. If every attempt fails, the run stops with *the model provider kept
   failing*, exit code 1. The transcript up to that point is saved, so `--resume ID "continue"` picks it up.
 - **Context window.** Each request is kept under `agent.context_chars` (default 120,000 characters, roughly 30k
   tokens). Older tool results are cut short first. Then the oldest whole steps (an assistant turn with its tool
@@ -207,6 +211,7 @@ saved too, so running `--undo` again redoes. Checkpoints are kept with the sessi
 | `command_timeout` | 120 | seconds per command (the model may ask for up to 600) |
 | `sandbox` | `auto` | `auto`, `docker` or `off` |
 | `retries` | 2 | retries of a rate-limited or unavailable provider before the run stops |
+| `rate_limit_wait` | 120 | seconds in all to wait out rate limits that say how long to wait (0: don't) |
 | `context_chars` | 120000 | the most characters sent per request (older steps are left out) |
 | `image`, `network`, `allow` | | see above (`--allow PATTERN` adds to `allow` for one run) |
 

@@ -151,6 +151,7 @@ class _Flaky:
 
 def run_task(task: EvalTask, backend: Backend, runner_factory: Callable[[Path], Any], *, python: str,
              max_steps: int = 15, protocol: str = "auto", retries: int = 2, inject_429: int = 0,
+             rate_limit_wait: float = 120.0,
              keep: bool = False, base: Optional[Path] = None,
              on_step: Optional[Callable[[str, str], None]] = None) -> TaskResult:
     root = prepare(task, base)
@@ -171,7 +172,7 @@ def run_task(task: EvalTask, backend: Backend, runner_factory: Callable[[Path], 
     agent = Agent(backend, toolbox, max_steps=max_steps, max_requests=max_steps * 3, protocol=protocol,
                   where="inside a Docker sandbox" if getattr(runner, "sandboxed", False) else "on this machine",
                   network="OFF (no internet access)" if getattr(runner, "sandboxed", False) else "on",
-                  on_step=step, retries=retries, sleep=lambda s: time.sleep(min(s, 5.0)))
+                  on_step=step, retries=retries, rate_limit_wait=rate_limit_wait, sleep=time.sleep)
     result = TaskResult(task.name, False, workdir=str(root) if keep else "")
     started = time.monotonic()
     try:

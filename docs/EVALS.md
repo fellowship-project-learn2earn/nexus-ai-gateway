@@ -78,12 +78,31 @@ the end of the check's output.
 
 ## Failure injection
 
-`--inject-429 N` makes the first `N` model calls of every task fail with a rate-limit error. The agent retries
-up to `agent.retries` times (default 2), so `--inject-429 2` should still pass and `--inject-429 3` should stop
-every task with `provider_error`. It checks that a flaky provider costs time, not results.
+`--inject-429 N` makes the first `N` model calls of every task fail with a rate-limit error that asks for a
+0.01 s wait, like a per-minute limit. The agent waits these out without using up `agent.retries`, so every task
+should still pass. It checks that a flaky provider costs time, not results. To test what happens when the waits
+run out, set `agent.rate_limit_wait` to 0: then `agent.retries` (default 2) applies, and `--inject-429 3` stops
+every task with `provider_error`.
+
+## Measured results
+
+Groq free tier, Docker sandbox (python:3.12-slim), default settings, December 2026:
+
+| Model | Passed | Avg steps | Tool calls valid | Tokens | Time |
+|---|---|---|---|---|---|
+| `qwen/qwen3.8-27b` (the `groq` preset's default) | 15/15 | 5.4 | 94% | 162k | 13.5 min |
+| `openai/gpt-oss-120b` | 3/15 | 2.9 | | 30k | 2.8 min |
+
+- The gpt-oss-120b run had two retries and was cut short by the old retry behaviour (11 tasks ended in
+  `provider_error`). Most of its other failures came from calls to tools it wasn't given (`open_file`,
+  `repo_browser.print_tree`), which Groq rejects before the agent sees them.
+- Groq's free tier allows each model 100 requests a day and 8,000 tokens a minute. A full run of the 15 tasks
+  needs roughly 80–100 successful requests, so expect one full run per model per day, with waits for the
+  per-minute limit along the way.
 
 ## Notes
 
 - Results vary between runs: models are not deterministic. Compare averages over a few runs, not single runs.
-- Each task uses up to a few dozen requests. With the shared gateway, they count against your daily quota.
+- Each task uses up to a few dozen requests. With the shared gateway, they count against your daily quota; on a
+  provider's free tier, against its daily request limit.
 - The tasks are Python only for now.

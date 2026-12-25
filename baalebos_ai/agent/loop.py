@@ -137,8 +137,13 @@ class Agent:
 
         A rate limit that says how long to wait (a per-minute token or request limit, as free tiers have) is
         waited out for up to `rate_limit_wait` seconds in all, without using up `retries`; one that says nothing,
-        or asks for more than a minute (a daily cap), gets `retries` short back-offs like an outage."""
-        attempt, shrunk, waited = 0, False, 0.0
+        or asks for more than a minute (a daily cap), gets `retries` short back-offs like an outage.
+
+        A tool call the provider rejects before the agent sees it (a tool that wasn't offered, arguments that
+        aren't JSON: Groq's `tool_use_failed`) is not the end of the run. The model is told what was wrong and
+        which tools exist, and asked again, up to `TOOL_REJECTIONS` times; then the run carries on with the JSON
+        tool protocol, which the provider doesn't validate, so the agent's own checks answer the model."""
+        attempt, shrunk, waited, rejected = 0, False, 0.0, 0
         while True:
             try:
                 with self.busy():
@@ -161,6 +166,19 @@ class Agent:
                 self.on_step("note", f"{exc} — retrying in {delay:.0f}s ({attempt}/{self.retries})")
                 self.sleep(delay)
             except BaalebosAPIError as exc:
+                if _tool_call_rejected(exc) and self.protocol == "native":
+                    rejected += 1
+                    if rejected > TOOL_REJECTIONS:
+                        self.on_step("note", "The provider keeps rejecting the model's tool calls; switching to "
+                                             "the JSON tool protocol")
+                        self.protocol = "json"
+                        messages[0] = {"role": "system", "content": self.system_prompt()}
+                        continue
+                    self.on_step("note", f"The provider rejected a tool call ({_first_line(str(exc))}); "
+                                         f"asking the model again ({rejected}/{TOOL_REJECTIONS})")
+                    messages.append({"role": "user", "content": REJECTED_NOTE.format(
+                        reason=str(exc), tools=", ".join(self.toolbox.names()))})
+                    continue
                 if shrunk or not _context_overflow(exc):
                     raise
                 shrunk = True
@@ -313,6 +331,24 @@ def _compact(messages: List[dict]) -> None:
             m["_compacted"] = True
 
 
+TOOL_REJECTIONS = 2
+REJECTED_NOTE = ("Your last reply was rejected by the model provider: {reason}\n"
+                 "Call only these tools, by exactly these names: {tools}. Give each call's arguments as one JSON "
+                 "object. If you have finished, reply with your answer as plain text instead.")
+_TOOL_REJECTED = re.compile(r"tool call validation failed|failed to parse tool call|tool_use_failed|"
+                            r"not in request\.tools|invalid tool call|failed_generation|"
+                            r"generated output that could not be parsed", re.I)
+_REJECTED_CODES = ("tool_use_failed", "output_parse_failed")
+
+
+def _tool_call_rejected(exc: Exception) -> bool:
+    """True when the provider refused the model's own output as a malformed tool call (HTTP 400), as opposed
+    to refusing the request the agent sent."""
+    if getattr(exc, "status_code", None) not in (400, 422, None):
+        return False
+    return getattr(exc, "code", None) in _REJECTED_CODES or bool(_TOOL_REJECTED.search(str(exc)))
+
+
 _OVERFLOW = re.compile(r"context.{0,20}(length|window)|maximum context|too many tokens|prompt is too long|"
                        r"reduce the length|request too large", re.I)
 
@@ -328,7 +364,8 @@ def _size(m: dict) -> int:
 def _is_followup(m: dict) -> bool:
     """A user message the loop wrote (a JSON-protocol tool result or format reminder), not the user's."""
     content = str(m.get("content") or "")
-    return m.get("role") == "user" and (content.startswith("Result of ") or content.startswith("Reply with one JSON"))
+    return m.get("role") == "user" and content.startswith(("Result of ", "Reply with one JSON", "Your last reply was "
+                                                           "rejected"))
 
 
 def fit_messages(messages: List[dict], limit: int) -> List[dict]:

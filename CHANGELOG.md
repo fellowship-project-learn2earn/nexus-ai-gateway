@@ -77,6 +77,11 @@ Python SDK and `ai` CLI. Additive: every command, flag and setting of 1.3 works 
   they were ignored. The agent waits out such limits for up to `agent.rate_limit_wait` seconds (default 120)
   without using up `agent.retries`. On Groq's free tier (8,000 tokens a minute) 11 of 15 eval tasks used to stop
   with a provider error, because two quick retries ended before the minute was up.
+- **Rejected tool calls no longer stop the agent.** When a provider refuses the model's tool call before the
+  agent sees it (a tool it wasn't given, arguments that aren't JSON: Groq's `tool_use_failed` and "output that
+  could not be parsed"), the model is told what was wrong and which tools exist, and asked again. After two
+  rejections in a step, the run switches to the JSON tool protocol. `ai eval` counts each rejection as an invalid
+  tool call. Other bad requests, such as an unknown model, still stop the run.
 
 ## [1.3.0] - Unreleased
 

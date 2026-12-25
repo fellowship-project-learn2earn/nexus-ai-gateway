@@ -193,6 +193,11 @@ saved too, so running `--undo` again redoes. Checkpoints are kept with the sessi
   (default 2), with backoff of 2 s, 4 s and so on, up to 30 s. With a `chain` profile, the next provider in the
   chain is tried first. If every attempt fails, the run stops with *the model provider kept
   failing*, exit code 1. The transcript up to that point is saved, so `--resume ID "continue"` picks it up.
+- **Rejected tool calls.** Some providers check the model's tool calls before the agent sees them, and refuse
+  one that names a tool it wasn't given or whose arguments aren't JSON (Groq's `tool_use_failed`). Then the
+  model is told what was wrong and which tools exist, and asked again, up to twice per step. If it keeps
+  happening, the run switches to the JSON tool protocol, where the agent checks the calls itself and answers
+  mistakes as tool errors. The run doesn't stop for this.
 - **Context window.** Each request is kept under `agent.context_chars` (default 120,000 characters, roughly 30k
   tokens). Older tool results are cut short first. Then the oldest whole steps (an assistant turn with its tool
   results) are left out, and a note tells the model so. The system prompt, your first request and the latest one

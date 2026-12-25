@@ -279,3 +279,54 @@ def test_plan_without_terminal_just_prints_it(monkeypatch, repo, no_docker, caps
     assert ai_main(["agent", "--root", str(repo), "--plan", "--no-history", "fix add"]) == 0
     out, err = capsys.readouterr()
     assert "1. Do it." in out and "Not a terminal" not in err
+
+
+# ---- tool calls the provider rejects ----------------------------------------------------------------------
+def rejected(message="tool call validation failed: attempted to call tool 'open_file' which was not in "
+                     "request.tools"):
+    return BaalebosRequestError(message, 400, "tool_use_failed")
+
+
+def test_a_rejected_tool_call_is_explained_to_the_model_and_retried(project):
+    notes = []
+    backend = Scripted(rejected(), reply(calls=[("list_dir", {})]), reply("done"))
+    result = Agent(backend, toolbox(project), on_step=lambda k, t: notes.append((k, t))).run("x")
+    assert result.final == "done" and not result.stopped and result.protocol == "native"
+    note = backend.requests[1][0][-1]
+    assert note["role"] == "user" and "open_file" in note["content"] and "list_dir" in note["content"]
+    assert any(k == "note" and t.startswith("The provider rejected a tool call") for k, t in notes)
+
+
+@pytest.mark.parametrize("message", [
+    "Failed to parse tool call arguments as JSON",
+    "Parsing failed. The model generated output that could not be parsed. Please adjust your prompt. "
+    "See 'failed_generation' for more details.",
+])
+def test_groq_rejections_without_a_code_are_recognised(project, message):
+    backend = Scripted(BaalebosRequestError(message, 400), reply("done"))
+    assert Agent(backend, toolbox(project)).run("x").final == "done"
+
+
+def test_repeated_rejections_switch_to_the_json_protocol(project):
+    backend = Scripted(rejected(), rejected(), rejected(), chat_script=['{"final": "done"}'])
+    result = Agent(backend, toolbox(project)).run("x")
+    assert result.final == "done" and result.protocol == "json"
+    assert "JSON" in backend.chats[0][0]["content"]          # the system prompt now describes the JSON protocol
+
+
+def test_other_bad_requests_still_stop_the_run(project):
+    backend = Scripted(BaalebosRequestError("The model `x` does not exist", 400, "model_not_found"))
+    with pytest.raises(BaalebosRequestError):
+        Agent(backend, toolbox(project)).run("x")
+
+
+def test_eval_counts_a_rejected_call_as_an_invalid_tool_call(tmp_path):
+    import sys
+
+    from test_evals import solver
+
+    from baalebos_ai.agent.sandbox import HostRunner
+    from baalebos_ai.evals import TASKS, run_task
+    task = TASKS["off-by-one"]
+    result = run_task(task, Scripted(rejected(), *solver(task)), HostRunner, python=sys.executable, base=tmp_path)
+    assert result.passed and result.tool_errors >= 1 and result.tool_calls >= 1

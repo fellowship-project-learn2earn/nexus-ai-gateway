@@ -72,6 +72,7 @@ AGENT_DEFAULTS: Dict[str, Any] = {
     "command_timeout": 120,
     "context_chars": 120_000,
     "retries": 2,
+    "rate_limit_wait": 120,
 }
 PROFILE_KEYS = ("provider", "model", "models", "mode", "system", "temperature", "render", "base_url", "api_key_env",
                 "fallback", "chain", "api")

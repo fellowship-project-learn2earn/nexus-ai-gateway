@@ -92,6 +92,7 @@ def main(argv: List[str]) -> int:
             report = run_all(tasks, backend, factory, sandboxed=sandboxed, on_result=show,
                              max_steps=args.max_steps, protocol="json" if args.json_tools else "auto",
                              retries=int(cfg.agent("retries") if cfg.agent("retries") is not None else 2),
+                             rate_limit_wait=float(cfg.agent("rate_limit_wait")),
                              inject_429=args.inject_429, keep=args.keep,
                              on_step=(lambda k, t: ui.note(f"    {k}: {t[:160]}")) if args.verbose else None)
         finally:

@@ -13,7 +13,16 @@ from baalebos_ai.cli import setup as setup_mod
 from baalebos_ai.cli.commands import profile_checks
 from baalebos_ai.config import Config, load
 from baalebos_ai.exceptions import BaalebosConfigError, BaalebosConnectionError, BaalebosRateLimitError
-from baalebos_ai.profiles import DirectBackend, FallbackBackend, GatewayBackend, Options, active_profile, build_backend
+from baalebos_ai.profiles import (
+    DirectBackend,
+    FallbackBackend,
+    GatewayBackend,
+    Options,
+    active_profile,
+    build_backend,
+    retry_after,
+)
+from baalebos_ai.providers import PROVIDERS, pick_model
 
 PROVIDER_KEYS = ["GROQ_API_KEY", "CEREBRAS_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "MISTRAL_API_KEY",
                  "OPENROUTER_API_KEY", "OPENAI_API_KEY", "BAALEBOS_PROFILE"]
@@ -27,6 +36,7 @@ def clean_env(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(profiles_mod, "_sleep", lambda s: None)
     monkeypatch.setattr(providers_mod, "ollama_models", lambda *a, **k: None)  # no local Ollama in tests
+    monkeypatch.setattr(requests, "get", Recorder([requests.ConnectionError("no network in tests")]))
 
 
 def completion(text="hi"):
@@ -39,7 +49,7 @@ def test_preset_profile_needs_no_config(monkeypatch):
     backend = build_backend(Config({}), Options(), "groq")
     assert isinstance(backend, DirectBackend)
     assert backend.url == "https://api.groq.com/openai/v1/chat/completions"
-    assert backend.model == "llama-3.3-70b-versatile"
+    assert backend.model == "qwen/qwen3.8-27b"
     assert backend._headers()["Authorization"] == "Bearer gk"
 
 
@@ -125,6 +135,49 @@ def test_direct_backend_does_not_retry_429_or_timeouts(monkeypatch):
     assert len(rec.calls) == 1
 
 
+def test_retry_after_reads_the_header_or_the_message():
+    assert retry_after({"Retry-After": "12"}, "") == 12.0
+    assert retry_after({"Retry-After": "Wed, 21 Oct 2099 07:28:00 GMT"}, "") > 1e6
+    msg = "Rate limit reached ... on tokens per minute (TPM): Limit 8000. Please try again in {}. Need more tokens?"
+    assert retry_after({}, msg.format("7.98s")) == 7.98
+    assert retry_after(None, msg.format("802.5ms")) == 0.8025
+    assert retry_after({}, msg.format("1m2.5s")) == 62.5
+    assert retry_after({}, "Daily request limit reached; it resets at 00:00 UTC.") is None
+
+
+def test_direct_backend_attaches_the_wait_to_a_429(monkeypatch):
+    body = {"error": {"message": "Rate limit reached. Please try again in 7.98s."}}
+    monkeypatch.setattr(requests, "post", Recorder([FakeResponse(429, body)]))
+    with pytest.raises(BaalebosRateLimitError) as info:
+        DirectBackend("l", "http://x/v1", "m").chat([{"role": "user", "content": "q"}])
+    assert info.value.retry_after == 7.98
+
+
+def test_model_flag_beats_the_preset_but_not_the_fallbacks(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "gk")
+    monkeypatch.setenv("MISTRAL_API_KEY", "mk")
+    assert build_backend(Config({}), Options(model_flag="openai/gpt-oss-20b"), "groq").model == "openai/gpt-oss-20b"
+    cfg = Config({"profiles": {"mine": {"provider": "groq", "model": "qwen/qwen3.8-27b", "fallback": "mistral"}}})
+    fb = build_backend(cfg, Options(model_flag="openai/gpt-oss-20b"), "mine")
+    assert [b.model for b in fb.backends] == ["openai/gpt-oss-20b", PROVIDERS["mistral"].model]
+    assert build_backend(cfg, Options(model="auto"), "mine").backends[0].model == "qwen/qwen3.8-27b"
+
+
+def test_main_passes_model_flag_through(monkeypatch, capsys):
+    monkeypatch.setenv("GROQ_API_KEY", "gk")
+    rec = Recorder([completion("OK")])
+    monkeypatch.setattr(requests, "post", rec)
+    assert main(["-p", "groq", "--model", "openai/gpt-oss-20b", "--no-stream", "hi"]) == 0
+    assert rec.calls[0][1]["json"]["model"] == "openai/gpt-oss-20b"
+
+
+def test_pick_model_survives_a_retired_default():
+    groq = PROVIDERS["groq"]
+    assert pick_model(groq, [groq.model, "x"]) == groq.model
+    assert pick_model(groq, ["x", groq.alternatives[1]]) == groq.alternatives[1]
+    assert pick_model(groq, ["x"]) is None
+
+
 # ---- ai models -p, doctor -------------------------------------------------------------------------------
 def test_models_for_a_provider(monkeypatch, capsys):
     monkeypatch.setenv("GROQ_API_KEY", "gk")
@@ -189,6 +242,28 @@ def test_setup_detects_checks_and_saves_a_chain(monkeypatch, capsys):
     assert cfg.get("profiles.default.chain") == ["groq"]
     assert cfg.get("profiles.groq.provider") == "groq"
     assert cfg.get("profiles.gemini") is None
+
+
+def test_setup_uses_an_alternative_when_the_default_model_is_retired(monkeypatch, capsys):
+    monkeypatch.setenv("GROQ_API_KEY", "gk")
+    monkeypatch.setattr(setup_mod, "check_status", gateway(False))
+    alt = PROVIDERS["groq"].alternatives[0]
+    monkeypatch.setattr(requests, "get", Recorder([FakeResponse(200, {"data": [{"id": alt}, {"id": "whisper"}]})]))
+    rec = Recorder([completion("OK")])
+    monkeypatch.setattr(requests, "post", rec)
+    assert main(["setup", "--yes"]) == 0
+    out = capsys.readouterr().out
+    assert f"{PROVIDERS['groq'].model} is no longer offered; using {alt}" in out and "groq           ok" in out
+    assert rec.calls[0][1]["json"]["model"] == alt          # the check request used the model that exists
+    assert load().get("profiles.groq.model") == alt
+
+
+def test_setup_skips_a_provider_that_offers_none_of_its_models(monkeypatch, capsys):
+    monkeypatch.setenv("GROQ_API_KEY", "gk")
+    monkeypatch.setattr(setup_mod, "check_status", gateway(False))
+    monkeypatch.setattr(requests, "get", Recorder([FakeResponse(200, {"data": [{"id": "whisper"}]})]))
+    assert main(["setup", "--yes"]) == 1
+    assert "groq           FAILED" in capsys.readouterr().out
 
 
 def test_setup_keeps_existing_profiles_and_adds_gateway(monkeypatch):

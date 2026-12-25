@@ -12,7 +12,7 @@ from typing import Dict, List, Optional
 
 import requests
 
-__all__ = ["PROVIDERS", "Provider", "detect", "ollama_models"]
+__all__ = ["PROVIDERS", "Provider", "detect", "ollama_models", "pick_model"]
 
 
 @dataclass(frozen=True)
@@ -23,6 +23,7 @@ class Provider:
     key_env: List[str] = field(default_factory=list)   # empty: no key needed (local servers)
     tools: bool = True                                   # native tool calling works with the default model
     signup: str = ""                                     # where to get a (free) key
+    alternatives: List[str] = field(default_factory=list)  # tried in order when the provider drops `model`
 
     def key(self) -> Optional[str]:
         for env in self.key_env:
@@ -36,8 +37,10 @@ class Provider:
 
 
 PROVIDERS: Dict[str, Provider] = {p.name: p for p in [
-    Provider("groq", "https://api.groq.com/openai/v1", "llama-3.3-70b-versatile", ["GROQ_API_KEY"],
-             signup="https://console.groq.com/keys"),
+    # qwen3.8-27b passed 15/15 `ai eval` tasks on Groq's free tier; gpt-oss models call tools they weren't given
+    Provider("groq", "https://api.groq.com/openai/v1", "qwen/qwen3.8-27b", ["GROQ_API_KEY"],
+             signup="https://console.groq.com/keys",
+             alternatives=["openai/gpt-oss-120b", "openai/gpt-oss-20b", "llama-3.3-70b-versatile"]),
     Provider("cerebras", "https://api.cerebras.ai/v1", "llama-3.3-70b", ["CEREBRAS_API_KEY"],
              signup="https://cloud.cerebras.ai"),
     Provider("gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-flash",
@@ -53,6 +56,14 @@ PROVIDERS: Dict[str, Provider] = {p.name: p for p in [
 
 # the order `ai setup` chains detected providers in: fast free tiers first, paid and local last
 PREFERENCE = ["groq", "cerebras", "gemini", "mistral", "openrouter", "openai", "ollama"]
+
+
+def pick_model(provider: Provider, offered: List[str]) -> Optional[str]:
+    """The model to use from what the provider offers now: its default, else its first listed alternative that
+    is still offered, else None. Providers retire models, so a preset's default can disappear."""
+    if provider.model in offered:
+        return provider.model
+    return next((m for m in provider.alternatives if m in offered), None)
 
 
 def ollama_models(base_url: str = "http://localhost:11434", timeout: float = 1.5) -> Optional[List[str]]:

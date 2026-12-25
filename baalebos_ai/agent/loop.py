@@ -25,6 +25,7 @@ from typing import Any, Callable, ContextManager, Dict, List, Optional
 from ..exceptions import (
     BaalebosAPIError,
     BaalebosConfigError,
+    BaalebosRateLimitError,
     BaalebosRequestError,
     BaalebosStructuredOutputError,
 )
@@ -77,11 +78,13 @@ class Agent:
                  on_step: Optional[Callable[[str, str], None]] = None,
                  on_messages: Optional[Callable[[List[dict]], None]] = None,
                  confirm_continue: Optional[Callable[[], bool]] = None, retries: int = 2,
+                 rate_limit_wait: float = 120.0,
                  context_chars: int = 120_000, sleep: Callable[[float], None] = time.sleep,
                  busy: Optional[Callable[[], ContextManager[Any]]] = None):
         self.backend = backend
         self.busy = busy or contextlib.nullcontext  # e.g. a spinner shown while the model thinks
         self.retries = max(0, retries)
+        self.rate_limit_wait = max(0.0, rate_limit_wait)
         self.context_chars = context_chars
         self.sleep = sleep
         self.toolbox = toolbox
@@ -130,18 +133,31 @@ class Agent:
 
     def _call(self, messages: List[dict]) -> Dict[str, Any]:
         """One model call, retried when the provider is briefly unavailable, and once with a smaller context
-        when the model says the request is too long."""
-        attempt, shrunk = 0, False
+        when the model says the request is too long.
+
+        A rate limit that says how long to wait (a per-minute token or request limit, as free tiers have) is
+        waited out for up to `rate_limit_wait` seconds in all, without using up `retries`; one that says nothing,
+        or asks for more than a minute (a daily cap), gets `retries` short back-offs like an outage."""
+        attempt, shrunk, waited = 0, False, 0.0
         while True:
             try:
                 with self.busy():
                     return self._call_once(messages)
             except SWITCHABLE as exc:
+                asked = getattr(exc, "retry_after", None)
+                if (isinstance(exc, BaalebosRateLimitError) and asked is not None and asked <= 60
+                        and waited + asked <= self.rate_limit_wait):
+                    delay = float(asked) + 0.5     # a little past the window, or the retry hits it again
+                    waited += delay
+                    self.on_step("note", f"Rate limited — waiting {delay:.0f}s as the provider asks "
+                                         f"({waited:.0f}s of {self.rate_limit_wait:.0f}s)")
+                    self.sleep(delay)
+                    continue
                 if attempt >= self.retries:
                     self.result.error = str(exc)
                     raise _Stop("provider_error") from None
                 attempt += 1
-                delay = min(30.0, float(getattr(exc, "retry_after", None) or 2.0 * 2 ** (attempt - 1)))
+                delay = min(30.0, float(asked or 2.0 * 2 ** (attempt - 1)))
                 self.on_step("note", f"{exc} — retrying in {delay:.0f}s ({attempt}/{self.retries})")
                 self.sleep(delay)
             except BaalebosAPIError as exc:

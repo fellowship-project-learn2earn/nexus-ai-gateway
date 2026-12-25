@@ -10,7 +10,7 @@ from .. import config as config_mod
 from ..client import check_status
 from ..exceptions import BaalebosError
 from ..profiles import DirectBackend
-from ..providers import PREFERENCE, PROVIDERS, Provider, detect, ollama_models
+from ..providers import PREFERENCE, PROVIDERS, Provider, detect, ollama_models, pick_model
 from ..render import Renderer
 from .common import EXIT_ERROR, EXIT_OK, interactive, run_safely
 
@@ -45,6 +45,22 @@ def _check_provider(p: Provider, model: str) -> Tuple[bool, str]:
         backend.close()
 
 
+def _offered_model(p: Provider) -> Tuple[Optional[str], str]:
+    """(model, note) for a keyed provider: its default model if it still offers it, else a listed alternative.
+    (None, why) when the provider offers none of them; (default, "") when its model list cannot be read."""
+    backend = DirectBackend(p.name, p.base_url, p.model, p.key_env, timeout=15, max_retries=0)
+    try:
+        offered = [str(m.get("id")) for m in backend.list_models()]
+    except BaalebosError:
+        return p.model, ""
+    finally:
+        backend.close()
+    model = pick_model(p, offered)
+    if model is None:
+        return None, f"{p.model} is no longer offered; pick one from `ai models -p {p.name}`"
+    return model, "" if model == p.model else f"{p.model} is no longer offered"
+
+
 def _ollama_model(installed: List[str]) -> Optional[str]:
     preset = PROVIDERS["ollama"].model
     if preset in installed:
@@ -77,6 +93,14 @@ def main(argv: List[str], read: Callable[[str], str] = input) -> int:
                     print("  ollama         running, but no models pulled (try: ollama pull qwen2.5-coder:7b)")
                     continue
             where = f"${prov.key()}" if not prov.local else prov.base_url
+            if not prov.local and not args.no_check:
+                offered, why = _offered_model(prov)
+                if offered is None:
+                    print(f"  {prov.name:<14} FAILED  via {where}  ({why})")
+                    continue
+                if why:
+                    print(f"  {prov.name:<14} note    {why}; using {offered}")
+                model = offered
             if args.no_check:
                 ok, detail = True, "not checked"
             else:

@@ -66,6 +66,17 @@ Python SDK and `ai` CLI. Additive: every command, flag and setting of 1.3 works 
 - Running `ai agent --undo` a second time says it redoes the change (`Redo session …`, `Redone (1 file)`),
   and file counts are singular where they should be.
 - `ai setup` shortens long error messages at a word boundary, with an ellipsis, instead of mid-word.
+- **Groq preset:** the default model is now `qwen/qwen3.8-27b`. Groq retired `llama-3.3-70b-versatile`, so
+  `-p groq` failed with "model does not exist". On Groq's free tier, Qwen passed 15 of 15 `ai eval` tasks.
+  `openai/gpt-oss-120b` often called tools it wasn't given, which Groq rejects; it passed 3 of 15, then 0 of 15
+  once it hit the free tier's 100 requests a day. `ai setup` now checks that a provider still offers the
+  preset's model, and if not, uses a listed alternative that it does offer and saves it in the profile.
+- `--model` now chooses the model of a provider profile (`-p groq --model openai/gpt-oss-20b`); before, the preset's
+  model always won. It applies to the profile you name, not to its fallbacks.
+- **Rate limits:** a direct provider's `Retry-After` header and "try again in 7.98s" message are now read; before,
+  they were ignored. The agent waits out such limits for up to `agent.rate_limit_wait` seconds (default 120)
+  without using up `agent.retries`. On Groq's free tier (8,000 tokens a minute) 11 of 15 eval tasks used to stop
+  with a provider error, because two quick retries ended before the minute was up.
 
 ## [1.3.0] - Unreleased
 

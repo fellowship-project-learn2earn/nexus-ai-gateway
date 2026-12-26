@@ -162,6 +162,9 @@ def run_task(task: EvalTask, backend: Backend, runner_factory: Callable[[Path], 
             counts["tool"] += 1
         elif kind == "result" and text.lstrip().startswith("error:"):
             counts["errors"] += 1
+        elif kind == "note" and text.startswith("The provider rejected a tool call"):
+            counts["tool"] += 1            # the model made a call; the provider refused it before we saw it
+            counts["errors"] += 1
         if on_step:
             on_step(kind, text)
 

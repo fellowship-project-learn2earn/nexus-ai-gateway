@@ -95,7 +95,8 @@ Groq free tier, Docker sandbox (python:3.12-slim), default settings, December 20
 
 - The gpt-oss-120b run had two retries and was cut short by the old retry behaviour (11 tasks ended in
   `provider_error`). Most of its other failures came from calls to tools it wasn't given (`open_file`,
-  `repo_browser.print_tree`), which Groq rejects before the agent sees them.
+  `repo_browser.print_tree`), which Groq rejects before the agent sees them. That used to stop the task; now the
+  model is told and asked again, and each rejection counts as an invalid tool call in `tool_call_validity`.
 - Groq's free tier allows each model 100 requests a day and 8,000 tokens a minute. A full run of the 15 tasks
   needs roughly 80–100 successful requests, so expect one full run per model per day, with waits for the
   per-minute limit along the way.

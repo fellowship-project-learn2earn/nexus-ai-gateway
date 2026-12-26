@@ -86,14 +86,23 @@ every task with `provider_error`.
 
 ## Measured results
 
-Groq free tier, Docker sandbox (python:3.12-slim), default settings, December 2026:
+Groq free tier, Docker sandbox (python:3.12-slim), December 2026:
 
-| Model | Passed | Avg steps | Tool calls valid | Tokens | Time |
-|---|---|---|---|---|---|
-| `qwen/qwen3.8-27b` (the `groq` preset's default) | 15/15 | 5.4 | 94% | 162k | 13.5 min |
-| `openai/gpt-oss-120b` | 3/15 | 2.9 | | 30k | 2.8 min |
+| Model | Code and settings | Passed | Avg steps | Tool calls valid | Requests | Tokens | Time |
+|---|---|---|---|---|---|---|---|
+| `qwen/qwen3.8-27b` (the `groq` preset's default) | 1.4.0 (with rate-limit waits), defaults | 14/15 | 5.3 | 94% | 148 | 154k | 10.6 min |
+| `qwen/qwen3.8-27b` | before rate-limit waits, `agent.retries = 8` | 15/15 | 5.4 | 94% | 273 | 162k | 13.5 min |
+| `openai/gpt-oss-120b` | before rate-limit waits, defaults | 3/15 | 2.9 | — | 90 | 30k | 2.8 min |
 
-- The gpt-oss-120b run had two retries and was cut short by the old retry behaviour (11 tasks ended in
+- With the current code and default settings, no task stopped early: the agent waited out each per-minute
+  limit for as long as Groq asked, instead of retrying blindly. That needed about half the requests of the
+  earlier run, which only got through by raising `agent.retries` to 8. `Requests` counts every attempt, including
+  the ones refused with a rate limit.
+- The one failure in the latest qwen run was `fix-regex`: the model's pattern still accepted `ada@example..com`,
+  so the check failed. The run itself finished normally. The same task passed in the earlier run, so this is
+  run-to-run variation; compare averages over a few runs, not single runs.
+- The gpt-oss-120b run predates the counting of rejected tool calls, so it has no tool-call validity figure. It
+  had two retries and was cut short by the old retry behaviour (11 tasks ended in
   `provider_error`). Most of its other failures came from calls to tools it wasn't given (`open_file`,
   `repo_browser.print_tree`), which Groq rejects before the agent sees them. That used to stop the task; now the
   model is told and asked again, and each rejection counts as an invalid tool call in `tool_call_validity`.
